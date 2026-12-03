@@ -1,0 +1,8 @@
+selenium>=4.20.0
+requests>=2.31.0
+numpy>=1.26
+opencv-python-headless>=4.10
+
+# Optional.  Only --extract-text needs it; every other feature works without,
+# and the code reports "未安装 pypdf，跳过文本提取" rather than failing.
+pypdf>=4.0

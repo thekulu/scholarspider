@@ -1,0 +1,48 @@
+# 默认参数。用法：
+#
+#     py -3 academic_spider.py --config spider.toml --keyword "deep learning"
+#
+# 命令行上写的任何参数都会覆盖这里，所以这个文件是「默认值」不是「配置锁定」。
+# 复制一份改名成 spider.toml 再改；这个 .example 文件本身不会被读取。
+#
+# 键名就是长参数名去掉前缀，`-` 和 `_` 都认。写错的键会被忽略并打印警告。
+
+# 输出目录。所有并发站点共用它，这也是 PDF 与元数据最终落下的地方。
+output = "out"
+
+# 一次要抓哪些站点。可用名字见 README 的站点矩阵；也可以直接写 URL。
+sites = "cnki,wanfang,cqvip,arxiv,pubmed"
+
+# 每个站点最多要几篇。
+limit = 5
+
+# 0 表示自动翻页直到凑满 limit（上限 10 页）。
+pages = 0
+
+# 非 --headed 时的并发站点数。CNKI 建议单独跑，它自己会切到有窗口模式。
+workers = 3
+
+# 同一站点两次请求之间的最小间隔秒数。批量抓取时设成 2~3 更稳妥。
+min_interval = 2
+
+# 本地索引：跨运行去重、增量抓取、按历史成功率排序都靠它。
+# index = "out/spider-index.db"
+# skip_seen = true
+# order_by_history = true
+
+# 全文补查默认使用开放获取接口。
+# no_oa_fallback = true
+
+# 跑完顺手做的事。
+# export = "bibtex"         # bibtex / ris / csv
+# extract_text = true       # 需要 pypdf
+# expand_citations = 5      # 顺着参考文献再多下 N 篇开放获取全文
+
+# 凭据。Semantic Scholar 的 key 不提高速率上限，只是让配额不被匿名用户吃掉；
+# 更推荐用环境变量，别把它写进版本控制。
+# s2_api_key = ""
+# profile = "C:/Users/you/AppData/Local/scholarspider-edge"
+
+# 年份区间（YYYY）。
+# year_from = "2020"
+# year_to = "2024"

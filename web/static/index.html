@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>ScholarSpider · 学术论文检索</title>
+<script>
+  // 在样式表生效之前定下主题，否则浅色系统上会先闪一下深色。
+  // 这段必须内联、且必须在 <link rel="stylesheet"> 之前。
+  try {
+    var saved = localStorage.getItem("scholarspider.theme");
+    if (saved !== "dark" && saved !== "light") {
+      saved = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    }
+    document.documentElement.dataset.theme = saved;
+    var textSize = localStorage.getItem("scholarspider.text-size");
+    if (textSize === "large" || textSize === "extra-large") {
+      document.documentElement.dataset.textSize = textSize;
+    }
+  } catch (e) { /* 隐私模式下照用默认值 */ }
+</script>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="/scholarspider.ico" type="image/x-icon">
+</head>
+<body>
+
+<a class="skip-link" href="#workspace">跳到主要内容</a>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">◇</span>
+    <div class="brand-text">
+      <strong>ScholarSpider</strong>
+      <span>研究检索工作台</span>
+    </div>
+  </div>
+
+  <div class="topbar-status">
+    <span class="pill" id="conn-pill" data-state="connecting" role="status">
+      <span class="dot" aria-hidden="true"></span><span id="conn-text">连接中</span>
+    </span>
+    <span class="pill mono" id="elapsed-pill" hidden>
+      <span class="dot running" aria-hidden="true"></span><span id="elapsed-text">0:00</span>
+    </span>
+    <button class="btn ghost" id="help-btn" title="使用说明">怎么用</button>
+    <button class="btn ghost" type="button" id="history-btn" aria-haspopup="dialog">历史记录</button>
+    <button class="btn ghost" type="button" id="library-btn" aria-haspopup="dialog">收藏夹</button>
+    <details class="display-settings" id="display-settings">
+      <summary class="btn ghost">界面设置</summary>
+      <div class="display-settings-panel">
+        <label for="ui-language">界面语言</label>
+        <select id="ui-language">
+          <option value="zh-CN" lang="zh-CN" data-original-text>简体中文</option>
+          <option value="en" lang="en">English</option>
+        </select>
+        <label for="ui-text-size">字体大小</label>
+        <select id="ui-text-size">
+          <option value="standard">标准</option>
+          <option value="large">大</option>
+          <option value="extra-large">特大</option>
+        </select>
+      </div>
+    </details>
+    <button class="icon-btn" id="theme-btn" title="切换主题（Ctrl+D）" aria-label="切换主题">◐</button>
+  </div>
+</header>
+
+<section class="search-hero">
+  <div class="hero-inner">
+    <p class="eyebrow">Scholar search</p>
+    <h1>从一个研究问题开始</h1>
+    <p class="search-sub">中英文直接输入。可先选学科包，再勾选上方跨学科来源或下方学科专属来源。结果边搜边显示。</p>
+    <div class="search-box">
+      <div class="search-input-wrap">
+        <input type="text" id="topic" placeholder="输入研究主题、论文标题或 DOI"
+               autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+               aria-controls="suggestions" aria-expanded="false" aria-label="研究主题">
+        <div class="suggestions" id="suggestions" role="listbox" hidden></div>
+      </div>
+      <button class="btn primary" id="search-btn">检索</button>
+    </div>
+    <div class="source-strip">
+      <div class="source-picker" id="source-picker" role="group" aria-label="检索来源">
+      <details class="preset-menu" id="preset-menu">
+        <summary>学科包 <span aria-hidden="true">▾</span></summary>
+        <div class="preset-options">
+          <p class="preset-note">
+            学科包会切换已选来源。没有专属来源的学科使用通用接口。
+          </p>
+          <div class="preset-group">
+            <span>综合学科</span>
+            <div class="preset-grid">
+              <button type="button" data-preset="default">默认（前三个）</button>
+              <button type="button" data-preset="all">全学科</button>
+            </div>
+          </div>
+          <div class="preset-group">
+            <span>计算机</span>
+            <div class="preset-grid">
+              <button type="button" data-preset="cs">计算机</button>
+              <button type="button" data-preset="ai">人工智能</button>
+              <button type="button" data-preset="math">数学</button>
+            </div>
+          </div>
+          <div class="preset-group">
+            <span>生物医学</span>
+            <div class="preset-grid">
+              <button type="button" data-preset="medicine">医学</button>
+              <button type="button" data-preset="life">生命科学</button>
+              <button type="button" data-preset="psychology">心理/神经</button>
+              <button type="button" data-preset="agriculture">农业</button>
+            </div>
+          </div>
+          <div class="preset-group">
+            <span>数理与地球</span>
+            <div class="preset-grid">
+              <button type="button" data-preset="physics">物理</button>
+              <button type="button" data-preset="chemistry">化学</button>
+              <button type="button" data-preset="materials">材料</button>
+              <button type="button" data-preset="earth">地球/环境</button>
+            </div>
+          </div>
+          <div class="preset-group">
+            <span>经济与社会</span>
+            <div class="preset-grid">
+              <button type="button" data-preset="econ">经济/金融</button>
+              <button type="button" data-preset="business">商科/管理</button>
+              <button type="button" data-preset="social">社会科学</button>
+              <button type="button" data-preset="education">教育</button>
+              <button type="button" data-preset="law">法律</button>
+              <button type="button" data-preset="humanities">人文/艺术</button>
+            </div>
+          </div>
+          <div class="preset-group">
+            <span>中文文献</span>
+            <div class="preset-grid">
+              <button type="button" data-preset="chinese">中文开放接口</button>
+            </div>
+          </div>
+          <div class="preset-group">
+            <span>浏览器来源（检索时打开 Edge）</span>
+            <div class="preset-grid" id="browser-sources" role="group" aria-label="浏览器来源">
+              <label><input type="checkbox" data-site="cnki"> 知网</label>
+              <label><input type="checkbox" data-site="wanfang"> 万方</label>
+              <label><input type="checkbox" data-site="cqvip"> 维普</label>
+            </div>
+          </div>
+        </div>
+      </details>
+      <div class="api-sources" id="api-sources">
+        <label><input type="checkbox" data-source="openalex" checked> OpenAlex</label>
+        <label><input type="checkbox" data-source="crossref" checked> Crossref</label>
+        <label><input type="checkbox" data-source="arxiv" checked> arXiv</label>
+        <label title="ICLR / NeurIPS 等机器学习会议"><input type="checkbox" data-source="openreview"> OpenReview</label>
+        <label title="跨出版社引用索引，可能限流"><input type="checkbox" data-source="semantic-scholar"> Semantic Scholar</label>
+        <label title="法国开放学术库，含会议/期刊"><input type="checkbox" data-source="hal"> HAL</label>
+        <label title="开放数据与预印本仓库"><input type="checkbox" data-source="zenodo"> Zenodo</label>
+        <label title="开放获取期刊目录，覆盖人文社科与理工"><input type="checkbox" data-source="doaj"> DOAJ</label>
+        <label title="欧盟官方开放学术聚合"><input type="checkbox" data-source="openaire"> OpenAIRE</label>
+      </div>
+        <span class="source-break" aria-hidden="true"></span>
+        <div class="pack-venue-slot">
+          <div class="pack-venues pack-venue-reserve" id="pack-venue-reserve" aria-hidden="true" inert></div>
+          <div class="pack-venues" id="pack-venues" role="group" aria-label="学科专属来源"></div>
+        </div>
+      </div>
+    </div>
+    <div class="notice-bar" id="notice-bar" role="status" hidden></div>
+    <details class="log-panel">
+      <summary>运行日志</summary>
+      <div class="log-sources">
+        <section aria-label="检索日志">
+          <h3>检索</h3>
+          <pre class="log simple-log" id="log" tabindex="0" aria-label="检索日志"></pre>
+        </section>
+        <section aria-label="本地服务日志">
+          <h3>本地服务</h3>
+          <pre class="log simple-log" id="service-log" tabindex="0" aria-label="本地服务日志"></pre>
+        </section>
+      </div>
+      <button class="btn subtle small" id="log-download">导出检索日志</button>
+    </details>
+  </div>
+</section>
+
+<main class="layout" id="workspace">
+  <section aria-labelledby="current-query" class="search-results" id="search-results-section">
+    <header class="results-top">
+      <div class="results-title">
+        <p class="eyebrow">结果</p>
+        <h2 id="current-query">搜索结果</h2>
+        <p class="search-status" id="search-status" role="status"></p>
+      </div>
+      <div class="result-tools" id="result-tools">
+        <div class="sort-tabs" id="sort-tabs" role="group" aria-label="排序">
+          <button type="button" data-sort="relevance" class="active" aria-pressed="true">综合</button>
+          <button type="button" data-sort="date" aria-pressed="false">最新</button>
+          <button type="button" data-sort="cited" aria-pressed="false">高被引</button>
+        </div>
+        <select id="result-language" aria-label="文献语言">
+          <option value="">全部语言</option>
+          <option value="zh">仅中文</option>
+          <option value="en">仅英文</option>
+        </select>
+        <button type="button" class="btn subtle small" id="export-btn" disabled>导出 RIS</button>
+      </div>
+    </header>
+    <div class="results-filterbar" id="result-filters" hidden>
+      <input type="search" id="quick-filter" placeholder="筛选标题、作者、期刊或摘要"
+             autocomplete="off" aria-label="筛选当前结果">
+      <div class="filter-fields">
+        <select id="result-year-from" aria-label="起始年份"></select>
+        <span class="filter-dash" aria-hidden="true">–</span>
+        <select id="result-year-to" aria-label="结束年份"></select>
+        <label class="filter-check"><input type="checkbox" id="only-oa"> 仅看有 PDF</label>
+        <button type="button" class="btn subtle small" id="reset-filters">重置筛选</button>
+      </div>
+    </div>
+    <p class="hint filter-count" id="filter-count" role="status"></p>
+    <div class="results" id="results"></div>
+  </section>
+</main>
+
+<!-- 教程：Web-only 版本的完整使用说明。 -->
+<dialog class="modal help" id="help" aria-labelledby="help-title">
+  <div class="modal-card help-card">
+    <h3 id="help-title" tabindex="-1" autofocus>怎么用</h3>
+    <section class="help-examples" aria-labelledby="help-examples-title">
+      <h4 id="help-examples-title">检索示例</h4>
+      <p>点一个示例，直接开始检索。</p>
+      <div class="help-example-options">
+        <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>large language model</button>
+        <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>Attention Is All You Need</button>
+        <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>Shakespeare and political power</button>
+        <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>minimum wage and employment</button>
+        <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>climate change adaptation</button>
+        <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>urban green space and mental health</button>
+        <button type="button" class="btn subtle" data-help-example lang="zh-CN" data-original-text>唐代边塞诗</button>
+        <button type="button" class="btn subtle" data-help-example lang="zh-CN" data-original-text>明清江南城市史</button>
+        <button type="button" class="btn subtle" data-help-example lang="zh-CN" data-original-text>教育公平</button>
+        <button type="button" class="btn subtle" data-help-example lang="zh-CN" data-original-text>城市热岛效应</button>
+      </div>
+    </section>
+    <p>双击项目里的 ScholarSpider.exe，本地服务会自动启动并打开检索页。</p>
+    <p>在右上角的「界面设置」里切换中英文或调整字体大小。</p>
+    <h4>关闭与刷新</h4>
+    <p>双击启动时，关闭最后一个 ScholarSpider 页面后，本地服务会在几秒内停止，并结束正在进行的检索。刷新页面或关闭其中一个标签页时，服务会继续运行。</p>
+    <p>双击启动后，点窗口右上角的 X 或页脚的「关闭此页」都会显示退出提醒。勾选「以后不再提示」并确认关闭，下次会直接关闭。可以在这里恢复提醒。</p>
+    <p>在普通浏览器标签页里，点页脚的「关闭此页」可查看完整提醒。若在终端手动启动服务，按 Ctrl+C 结束。</p>
+    <button class="btn subtle small" id="restore-close-reminder" type="button" hidden>恢复关闭提醒</button>
+    <ul class="help-steps">
+      <li>输入研究主题、论文标题或 DOI。可在搜索框下方勾选检索来源，或用「学科包」按学科选源。</li>
+      <li>用结果上方的筛选和排序缩小范围。有开放全文时可打开 PDF，也可以点「原文」访问来源页。</li>
+      <li>点论文旁的「收藏」，之后可从网页右上角打开「收藏夹」。旁边的「历史记录」自动记录检索词，点一条即可再搜。</li>
+      <li>展开「运行日志」可以查看检索与本地服务的记录。</li>
+    </ul>
+    <div class="modal-actions">
+      <button class="btn subtle" id="help-close">知道了</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="modal" id="close-page-dialog" aria-labelledby="close-page-title" aria-describedby="close-page-info">
+  <form class="modal-card" method="dialog">
+    <h3 id="close-page-title">关闭 ScholarSpider 页面？</h3>
+    <div id="close-page-info">
+      <p>双击启动时，关闭最后一个 ScholarSpider 页面后，本地服务会在几秒内停止，并结束正在进行的检索。</p>
+      <p>刷新页面或关闭其中一个标签页时，服务会继续运行。</p>
+    </div>
+    <label class="close-reminder-option"><input id="skip-close-reminder" type="checkbox"> 以后不再提示</label>
+    <div class="modal-actions">
+      <button class="btn subtle" value="cancel" autofocus>取消</button>
+      <button class="btn primary" value="close">关闭此页</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal" id="close-tab-dialog" aria-labelledby="close-tab-title">
+  <form class="modal-card" method="dialog">
+    <h3 id="close-tab-title">请关闭浏览器的这个标签页</h3>
+    <p>点标签页上的关闭图标即可。</p>
+    <div class="modal-actions">
+      <button class="btn subtle" autofocus>返回检索</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 论文详情：摘要、获取渠道、排序解释。 -->
+<dialog class="modal paper-modal" id="paper-detail" aria-labelledby="paper-detail-title">
+  <div class="modal-card">
+    <header class="legal-head">
+      <h3 id="paper-detail-title">论文详情</h3>
+      <button type="button" class="icon-btn" id="paper-detail-close" aria-label="关闭详情">✕</button>
+    </header>
+    <div id="paper-detail-body"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn primary" id="paper-detail-ok">知道了</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 收藏夹 -->
+<dialog class="modal" id="library" aria-labelledby="library-title">
+  <div class="modal-card" style="max-width: 760px; max-height: 85vh; overflow: auto;">
+    <header class="legal-head">
+      <h3 id="library-title">收藏夹</h3>
+      <button type="button" class="icon-btn" id="library-close" aria-label="关闭收藏夹">✕</button>
+    </header>
+    <div id="library-body"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn primary" id="library-ok">关闭</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="modal" id="search-history" aria-labelledby="history-title">
+  <div class="modal-card help-card">
+    <div class="modal-head">
+      <h3 id="history-title">历史记录</h3>
+      <button type="button" class="icon-btn" id="history-close" aria-label="关闭历史记录">✕</button>
+    </div>
+    <div id="history-body"></div>
+  </div>
+</dialog>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <strong>ScholarSpider</strong>
+      <span>本地非盈利科研检索工具 · 仅聚合公开元数据与开放获取链接</span>
+    </div>
+    <nav class="footer-links" aria-label="页脚选项">
+      <button type="button" class="link-btn" id="close-page-btn">关闭此页</button>
+      <button type="button" class="link-btn" data-legal="disclaimer">免责声明</button>
+      <button type="button" class="link-btn" data-legal="nonprofit">非盈利声明</button>
+      <button type="button" class="link-btn" data-legal="compliance">合法合规说明</button>
+    </nav>
+  </div>
+</footer>
+
+<!-- 声明：原生 dialog，Esc / 焦点管理由浏览器负责。 -->
+<dialog class="modal legal-modal" id="legal" aria-labelledby="legal-title">
+  <div class="modal-card legal-card">
+    <header class="legal-head">
+      <h3 id="legal-title">声明</h3>
+      <button type="button" class="icon-btn" id="legal-close" aria-label="关闭声明">✕</button>
+    </header>
+    <article class="legal-body" data-legal-panel="disclaimer" hidden>
+      <p>本项目为学术文献检索辅助工具，仅提供公开元数据、摘要及合法开放获取链接的聚合展示。
+        检索结果不构成学术评价、法律意见或商业建议。项目不对第三方网站的内容、服务可用性、
+        数据准确性或全文获取作任何明示或默示担保。用户应自行核验信息，并独立承担使用
+        第三方资源所产生的责任。</p>
+    </article>
+    <article class="legal-body" data-legal-panel="nonprofit" hidden>
+      <p>本项目为个人非商业性质研究工具，不以盈利为目的，不收取任何费用，不投放商业广告，
+        不提供付费会员、数据销售或代理服务。项目与所检索的学术数据库、出版商及平台不存在
+        隶属、代理、授权或商业合作关系。项目运行所需的第三方接口，按其各自使用条款提供。</p>
+    </article>
+    <article class="legal-body" data-legal-panel="compliance" hidden>
+      <p>本项目在自身功能范围内遵守中华人民共和国现行法律法规及适用之法律规范，尊重知识产权、
+        数据安全与个人信息保护要求，符合公开学术资源的使用规范。</p>
+      <p>项目仅通过公开接口、本地索引及合法开放获取渠道提供检索与链接服务，不改变、不替代
+        来源网站的服务条款与授权机制。用户使用本项目时，应遵守所在地法律、所在机构规定及
+        数据库使用条款。本声明不构成法律意见。</p>
+    </article>
+    <div class="legal-note">
+      本地运行 · 不上传检索历史 · 不收集账号
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn primary" id="legal-ok" autofocus>知道了</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="assertive" aria-atomic="false"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

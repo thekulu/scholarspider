@@ -1,0 +1,131 @@
+"""Terminal access to the same topic search and collections as the web app."""
+
+from __future__ import annotations
+
+import argparse
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from spider.search.results import rank_key
+
+from . import server
+from .collections_store import read_collections, update_collections
+from .localization import Message, configure_console_logging, console_text
+
+
+def _paper_key(row: dict) -> str:
+    doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", str(row.get("doi") or ""), flags=re.I)
+    if doi.strip():
+        return f"doi:{doi.strip().lower()}"
+    title = re.sub(r"[^a-z0-9_㐀-鿿]", "", str(row.get("title") or "").lower())
+    return f"title:{title}"
+
+
+def _print_history(path: Path) -> None:
+    entries = read_collections(path)["searches"]
+    seen = set()
+    for entry in sorted(entries, key=lambda item: item.get("savedAt") or "", reverse=True):
+        query = entry["query"].strip()
+        if query and query.lower() not in seen:
+            print(query)
+            seen.add(query.lower())
+    if not seen:
+        print(console_text("还没有检索记录。"))
+
+
+def _print_library(path: Path) -> None:
+    entries = read_collections(path)["library"]
+    if not entries:
+        print(console_text("收藏夹是空的。"))
+    for entry in entries:
+        row = entry["row"]
+        print(row.get("title") or entry["key"])
+        if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
+            print(f"  {link}")
+
+
+def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
+    try:
+        query = (args.query if args.query is not None else input(console_text("请输入研究主题："))).strip()
+    except EOFError:
+        parser.error(console_text("未收到检索词"))
+    if not query:
+        parser.error(console_text("检索词不能为空"))
+
+    sources = list(server.DEFAULT_TOPIC_SOURCES)
+    if args.sites is not None:
+        sources = list(dict.fromkeys(site.strip() for site in args.sites.split(",") if site.strip()))
+        unknown = set(sources) - set(server.TOPIC_SOURCES)
+        if not sources or unknown:
+            parser.error(console_text("请选择开放检索来源：%s",
+                                      ", ".join(sorted(unknown or server.DEFAULT_TOPIC_SOURCES))))
+    exact_doi = bool(server.query_doi(query))
+    if exact_doi:
+        sources = [site for site in sources if site in server.TOPIC_CHINESE_SOURCES]
+        sources = sources or list(server.TOPIC_CHINESE_SOURCES)
+
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    try:
+        update_collections(path, "searches", "save", [{
+            "key": f"history:{query.lower()}", "query": query, "sources": sources, "savedAt": now,
+        }])
+    except (OSError, ValueError) as error:
+        print(console_text("无法保存这条历史记录 · %s", error))
+    if exact_doi:
+        print(console_text("按 DOI 精确查找"))
+    data = server.topic_search(query, sources)
+    rows = sorted(data["rows"], key=rank_key)[:args.limit]
+    for index, row in enumerate(rows, 1):
+        print(f"{index}. {row['title']}")
+        details = [row.get("date"), row.get("venue"), row.get("site")]
+        print("   " + " · ".join(str(value) for value in details if value))
+        if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
+            print(f"   {link}")
+    print(console_text("显示 %s / %s 篇论文", len(rows), len(data["rows"])))
+    if exact_doi and not rows:
+        print(console_text("未找到这个 DOI，请核对编号。"))
+    for source, detail in data["source_errors"].items():
+        english = data.get("source_errors_en", {}).get(source, detail)
+        print(console_text("来源失败 %s · %s", source, Message(detail, english)))
+
+    if args.save is not None:
+        if not 1 <= args.save <= len(rows):
+            parser.error(console_text("--save 必须是当前清单里的论文序号"))
+        row = rows[args.save - 1]
+        update_collections(path, "library", "merge", [{
+            "key": _paper_key(row), "row": row, "savedAt": now,
+        }])
+        print(console_text("已收藏 %s", row["title"]))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="academic_spider.py", description=console_text("检索学术论文"))
+    commands = parser.add_subparsers(dest="command", required=True)
+    search = commands.add_parser("search", help=console_text("按主题、论文标题或 DOI 检索"))
+    search.add_argument("query", nargs="?", help=console_text("留空时交互输入"))
+    search.add_argument("--sites", help=console_text("逗号分隔的开放来源"))
+    search.add_argument("--limit", type=int, default=20, help=console_text("最多在终端显示多少条"))
+    search.add_argument("--save", type=int, metavar="N", help=console_text("收藏显示清单中的第 N 篇"))
+    commands.add_parser("history", help=console_text("查看检索历史"))
+    commands.add_parser("library", help=console_text("查看收藏夹"))
+    args = parser.parse_args(argv)
+    configure_console_logging()
+    path = server.DEFAULT_RUNS_DIR.parent / "collections.json"
+    try:
+        if args.command == "history":
+            _print_history(path)
+        elif args.command == "library":
+            _print_library(path)
+        else:
+            if args.limit < 1:
+                search.error(console_text("--limit 必须大于 0"))
+            return _search(args, search, path)
+    except (OSError, ValueError, server.TopicSearchError) as error:
+        print(console_text("操作失败 · %s", error))
+        return 1
+    except KeyboardInterrupt:
+        print()
+        return 130
+    return 0

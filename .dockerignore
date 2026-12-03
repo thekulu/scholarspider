@@ -1,0 +1,38 @@
+# Keep local data and the Windows-only launcher out of the build context.
+ScholarSpider.exe
+archive/ 177 MB、out/ 171 MB 都是运行产物
+# 和历史证据，镜像里一个字节都不需要。
+archive/
+out/
+debug/
+papers/
+legacy/
+snapshots/
+ctf_lab/
+ctf_lab_output/
+probes/
+
+# 版本控制与本地缓存
+.git/
+.gitattributes
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# 运行期产物
+*.jsonl
+*.db
+*.db-journal
+spider-index.db
+spider.toml
+scholarspider-edge/
+*.crdownload

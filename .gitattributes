@@ -1,0 +1,17 @@
+# Keep line endings stable.  Every source file here is UTF-8 with LF; without
+# this, git rewrites them to CRLF on a Windows checkout and the next diff shows
+# whole files changed for no reason.
+* text=auto eol=lf
+
+# PowerShell and batch files are the things happier with CRLF.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+
+# Never touch these.  Nothing here is committed today (see .gitignore), but a
+# future contributor adding a fixture should not have it mangled.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.db binary
+*.ico binary
+*.exe binary

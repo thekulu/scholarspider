@@ -1,0 +1,265 @@
+[
+  {
+    "id": "transformer-title",
+    "field": "计算机",
+    "query": "Attention Is All You Need",
+    "papers": [
+      {
+        "title": "Attention Is All You Need",
+        "ids": [
+          "10.48550/arxiv.1706.03762",
+          "arxiv:1706.03762",
+          "10.5555/3295222.3295349"
+        ],
+        "reason": "Vaswani 等提出 Transformer 的原论文"
+      }
+    ]
+  },
+  {
+    "id": "resnet-topic",
+    "field": "计算机",
+    "query": "residual networks for image recognition",
+    "papers": [
+      {
+        "title": "Deep Residual Learning for Image Recognition",
+        "ids": [
+          "10.1109/cvpr.2016.90",
+          "10.48550/arxiv.1512.03385",
+          "arxiv:1512.03385"
+        ],
+        "reason": "ResNet 的原始图像识别论文"
+      }
+    ]
+  },
+  {
+    "id": "shannon-title",
+    "field": "信息论",
+    "query": "A Mathematical Theory of Communication",
+    "papers": [
+      {
+        "title": "A Mathematical Theory of Communication",
+        "ids": [
+          "10.1002/j.1538-7305.1948.tb01338.x"
+        ],
+        "reason": "1948 年 Bell System Technical Journal 原文"
+      }
+    ],
+    "relatedVersions": [
+      {
+        "title": "Shannon 原文与再版",
+        "ids": [
+          "10.1002/j.1538-7305.1948.tb01338.x",
+          "10.1002/j.1538-7305.1948.tb00917.x",
+          "10.1109/9780470544242.ch1"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "staggered-did",
+    "field": "经济学",
+    "query": "difference in differences staggered treatment timing",
+    "papers": [
+      {
+        "title": "Difference-in-Differences with multiple time periods",
+        "ids": [
+          "10.1016/j.jeconom.2020.12.001",
+          "10.2139/ssrn.3148250",
+          "10.48550/arxiv.1803.09015",
+          "arxiv:1803.09015"
+        ],
+        "reason": "Callaway 与 Sant’Anna 的分组和时期处理效应方法"
+      },
+      {
+        "title": "Difference-in-differences with variation in treatment timing",
+        "ids": [
+          "10.1016/j.jeconom.2021.03.014",
+          "10.3386/w25018"
+        ],
+        "reason": "Goodman-Bacon 关于处理时点不同时的双向固定效应分解"
+      }
+    ],
+    "relatedVersions": [
+      {
+        "title": "Porreca 的期刊版与 SSRN 版",
+        "ids": [
+          "10.1016/j.econlet.2022.110874",
+          "10.2139/ssrn.4015931"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "step1-default",
+    "field": "临床医学",
+    "query": "semaglutide obesity randomized trial STEP 1",
+    "papers": [
+      {
+        "title": "Once-Weekly Semaglutide in Adults with Overweight or Obesity",
+        "ids": [
+          "10.1056/nejmoa2032183",
+          "pmid:33567185"
+        ],
+        "reason": "STEP 1 随机试验的主要结果"
+      }
+    ]
+  },
+  {
+    "id": "step1-medical",
+    "field": "临床医学",
+    "query": "semaglutide obesity randomized trial STEP 1",
+    "preset": "medicine",
+    "papers": [
+      {
+        "title": "Once-Weekly Semaglutide in Adults with Overweight or Obesity",
+        "ids": [
+          "10.1056/nejmoa2032183",
+          "pmid:33567185"
+        ],
+        "reason": "与同一查询的默认来源对照"
+      }
+    ]
+  },
+  {
+    "id": "gw150914",
+    "field": "天体物理",
+    "query": "GW150914 binary black hole gravitational wave detection",
+    "papers": [
+      {
+        "title": "Observation of Gravitational Waves from a Binary Black Hole Merger",
+        "ids": [
+          "10.1103/physrevlett.116.061102",
+          "10.48550/arxiv.1602.03837",
+          "arxiv:1602.03837"
+        ],
+        "reason": "LIGO 首次直接探测引力波的发现论文"
+      }
+    ]
+  },
+  {
+    "id": "eht-m87",
+    "field": "天文学",
+    "query": "first image M87 black hole event horizon telescope",
+    "papers": [
+      {
+        "title": "First M87 Event Horizon Telescope Results. I. The Shadow of the Supermassive Black Hole",
+        "ids": [
+          "10.3847/2041-8213/ab0ec7",
+          "10.48550/arxiv.1906.11238",
+          "arxiv:1906.11238"
+        ],
+        "reason": "EHT 首次发布 M87 黑洞图像的主论文"
+      }
+    ]
+  },
+  {
+    "id": "ecology-biodiversity",
+    "field": "生态学",
+    "query": "grassland biodiversity productivity long term experiment",
+    "papers": [
+      {
+        "title": "Diversity and Productivity in a Long-Term Grassland Experiment",
+        "ids": [
+          "10.1126/science.1060391"
+        ],
+        "reason": "Tilman 等关于长期草地多样性和生产力实验的论文"
+      },
+      {
+        "title": "Plant Diversity and Productivity Experiments in European Grasslands",
+        "ids": [
+          "10.1126/science.286.5442.1123"
+        ],
+        "reason": "Hector 等的欧洲草地多样性实验"
+      }
+    ]
+  },
+  {
+    "id": "chinese-segmentation",
+    "field": "中文医学影像",
+    "query": "医学影像分割",
+    "papers": [
+      {
+        "title": "基于ViT与联合优化策略的医学图像分割",
+        "ids": [
+          "10.37188/cjlcd.2025-0222"
+        ],
+        "reason": "直接研究医学图像分割的中文方法论文"
+      },
+      {
+        "title": "面向医学图像分割的边缘引导多重感知解码器",
+        "ids": [
+          "10.11834/jig.250251"
+        ],
+        "reason": "直接研究医学图像分割的中文方法论文"
+      }
+    ]
+  },
+  {
+    "id": "segmentation-year",
+    "field": "医学影像",
+    "query": "medical image segmentation",
+    "filters": {
+      "result-year-from": "2023",
+      "result-year-to": "2023"
+    },
+    "papers": [
+      {
+        "title": "MISSFormer: An Effective Transformer for 2D Medical Image Segmentation",
+        "ids": [
+          "10.1109/tmi.2022.3230943",
+          "10.48550/arxiv.2109.07162",
+          "arxiv:2109.07162"
+        ],
+        "reason": "期刊版刊于 2023 年，评测按期刊 DOI 匹配年份筛选",
+        "filterIds": [
+          "10.1109/tmi.2022.3230943"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "segmentation-year-focused",
+    "field": "医学影像",
+    "query": "MISSFormer: An Effective Transformer for 2D Medical Image Segmentation",
+    "filters": {
+      "result-year-from": "2023",
+      "result-year-to": "2023"
+    },
+    "papers": [
+      {
+        "title": "MISSFormer: An Effective Transformer for 2D Medical Image Segmentation",
+        "ids": [
+          "10.1109/tmi.2022.3230943",
+          "10.48550/arxiv.2109.07162",
+          "arxiv:2109.07162"
+        ],
+        "reason": "期刊标题查询对照医学影像宽主题下的年份筛选",
+        "filterIds": [
+          "10.1109/tmi.2022.3230943"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "exact-doi",
+    "field": "DOI 对照",
+    "query": "10.1038/nature14539",
+    "exact": true,
+    "papers": [
+      {
+        "title": "Deep learning",
+        "ids": [
+          "10.1038/nature14539"
+        ],
+        "reason": "Nature 的确切 DOI 应只返回对应记录"
+      }
+    ]
+  },
+  {
+    "id": "empty",
+    "field": "空结果对照",
+    "query": "zzqxmv97nonexistent2203",
+    "empty": true,
+    "papers": []
+  }
+]

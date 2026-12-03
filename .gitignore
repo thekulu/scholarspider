@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+# 构建产物：`pip wheel .` / `python -m build` 写在这里，可随时重建。
+build/
+dist/
+
+# Test and tooling caches
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Crawler output.  Every run writes here; none of it is source.
+archive/
+debug/
+papers/
+out/
+*.jsonl
+*.crdownload
+
+# Regenerable local state: a browser profile and the SQLite index are both
+# machine-specific and rebuilt on demand.
+*.db-journal
+spider-index.db
+scholarspider-edge/
+
+# Probe scratch.  The probes write browser profiles, download folders and
+# result dumps next to themselves; those are output, not source.
+probes/*_profile/
+probes/*_out/
+probes/*_dl/
+probes/*.json
+!probes/search_quality_cases.json
+
+# Your own defaults file.  The .example beside it is the committed one.
+spider.toml
+
+# Unrelated work that happens to share this folder.
+ctf_lab/
+ctf_lab_output/
