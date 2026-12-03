@@ -309,6 +309,7 @@ export const english = {
   "第 {0} 页加载失败，已保留先前结果。{1}": "Could not load page {0}. Earlier results are available. {1}",
   "已处理 {0}/{1} 个来源 · 继续等待…": "Processed {0}/{1} sources · Waiting for more…",
   " · {0} 个来源查询失败": " · {0} sources failed",
+  "WARNING [{0}] 仅返回部分结果。{1}": "WARNING [{0}] Returned partial results. {1}",
   " · {0} 个来源仅返回部分结果": " · {0} sources returned partial results",
   "找到 {0} 条论文 · {1} 条有 PDF": "Results: {0} · With PDF: {1}",
   "浏览器来源检索中…": "Searching browser sources…",

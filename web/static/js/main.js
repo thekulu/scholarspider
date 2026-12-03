@@ -18,7 +18,7 @@ import {
 } from "./job.js";
 import {
   wireResults, resetResults, refreshSearchResults, openPaperDetail, renderResults,
-  defaultResultLanguage,
+  defaultResultLanguage, searchYears, flushSearchResults,
 } from "./results.js";
 import { addNotice, clearNotices, formatFailure, renderNotices } from "./notices.js";
 import {
@@ -208,101 +208,114 @@ function browserSitesFor(topic, sites) {
 let activeSearchController = null;
 const SOURCE_SEARCH_TIMEOUT = 40000;
 
-async function runApiSourcesLive(topic, sources) {
-  const status = $("search-status");
-  const search = state.searchMeta;
+async function runApiSourcesLive(search) {
+  const { query: topic, sources, years } = search;
+  const [year_from, year_to] = years;
   const exactDoi = isDoiQuery(topic);
   const setStatus = (message) => {
-    if (status) status.textContent = exactDoi ? t("按 DOI 精确查找 · {0}", message) : message;
+    $("search-status").textContent = exactDoi ? t("按 DOI 精确查找 · {0}", message) : message;
   };
   const controller = new AbortController();
   const searchId = crypto.randomUUID().replaceAll("-", "");
+  controller.signal.addEventListener("abort", () => {
+    void post("/api/topic/cancel", { search_id: searchId }).catch(() => {});
+  }, { once: true });
   activeSearchController = controller;
   state.apiSearchRunning = true;
   updateSearchButton();
   setStatus(t("正在检索 {0} 个来源…", sources.length));
-  if ($("current-query")) $("current-query").textContent = topic;
+
   let done = 0;
-  let failed = 0;
-  let partial = 0;
-  const failedSources = [];
+  let rendering;
+  let renderError;
+  function queueResults() {
+    const pending = refreshSearchResults(search);
+    if (pending !== rendering) {
+      rendering = pending;
+      pending.catch(error => { renderError = error; });
+    }
+  }
+  function reportSource(source, status, detail, logDetail) {
+    search.sourceStatus[source] = status;
+    search.sourceErrors[source] = detail;
+    const partial = status === "partial";
+    addNotice(formatFailure(source, detail), partial ? "warn" : "err");
+    if (partial) writeLog("WARNING [{0}] 仅返回部分结果。{1}", source, logDetail);
+    else writeLog("ERROR [{0}] {1}", source, logDetail);
+  }
   try {
     await Promise.all(sources.map(async (source, sourceIndex) => {
       let page = source === "openalex" && !exactDoi ? 1 : null;
-      let received = false;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(SOURCE_SEARCH_TIMEOUT)]);
+      const start = performance.now();
       try {
         do {
           const data = await post("/api/topic", {
-            topic, sources: [source], search_id: searchId,
+            topic, sources: [source], search_id: searchId, year_from, year_to,
             ...(page === null ? {} : { openalex_page: page }),
           }, { signal });
           if (activeSearchController !== controller) return;
           const count = data.rows?.length || 0;
-          if (count) search.sourceBatches[sourceIndex].push(data.rows);
-          search.sourceCounts[source] += count;
-          received ||= count > 0;
+          if (count) {
+            search.sourceBatches[sourceIndex].push(data.rows);
+            search.sourceCounts[source] += count;
+            queueResults();
+          }
           if (page > 1) writeLog("INFO [{0}] 第 {1} 页 · {2} 条", source, page, count);
           else writeLog("INFO [{0}] {1} 条", source, count);
-          if (count) {
-            try {
-              await refreshSearchResults(search);
-            } catch (error) {
-              addNotice(formatFailure("ScholarSpider", error.message), "warn");
-              writeLog("WARNING [ScholarSpider] {0}", logError(error));
-            }
+          if (data.source_errors?.[source]) {
+            const detail = data.source_errors[source];
+            const english = data.source_errors_en?.[source];
+            const sourceStatus = search.sourceCounts[source] ? "partial" : data.source_status?.[source] || "failed";
+            reportSource(source, sourceStatus, locale() === "en" ? english || detail : detail,
+              { text: detail, en: english });
           }
           page = data.next_page ?? null;
-          const found = state.results?.rows?.length || 0;
-          const completed = done + (page === null ? 1 : 0);
-          setStatus(t("已处理 {0}/{1} 个来源 · {2} 条论文", completed, sources.length, found)
-            + (completed < sources.length ? t(" · 继续检索…") : ""));
         } while (page !== null);
+        search.sourceStatus[source] ??= "complete";
       } catch (error) {
         if (activeSearchController !== controller || error?.name === "AbortError" || error?.aborted) return;
         const timedOut = error?.name === "TimeoutError";
         const timeoutMessage = "来源响应超时，请稍后再试";
         const detail = timedOut ? t(timeoutMessage) : String(error.message || "");
-        const logDetail = timedOut ? { message: timeoutMessage } : logError(error);
-        search.sourceErrors[source] = detail;
-        if (received) {
-          partial += 1;
-          const message = t("第 {0} 页加载失败，已保留先前结果。{1}", page, detail);
-          addNotice(formatFailure(source, message), "warn");
-          writeLog("WARNING [{0}] 第 {1} 页加载失败，已保留先前结果。{2}", source, page, logDetail);
-          return;
-        }
-        failed += 1;
-        failedSources.push(source);
-        addNotice(formatFailure(source, detail), "err");
-        writeLog("ERROR [{0}] {1}", source, logDetail);
-        setStatus(t("已处理 {0}/{1} 个来源 · 继续等待…", done + 1, sources.length));
+        reportSource(source, search.sourceCounts[source] ? "partial" : "failed",
+          detail, timedOut ? { message: timeoutMessage } : logError(error));
       } finally {
+        search.timing.sourceMs[source] = performance.now() - start;
         done += 1;
+        if (activeSearchController === controller && done < sources.length) {
+          setStatus(t("已处理 {0}/{1} 个来源 · 继续等待…", done, sources.length));
+        }
       }
     }));
     if (activeSearchController !== controller) return;
-    const found = state.results?.rows?.length || 0;
-    const netHint = (failed ? t(" · {0} 个来源查询失败", failed) : "")
-      + (partial ? t(" · {0} 个来源仅返回部分结果", partial) : "");
-    if (status) {
-      const rows = state.results?.rows || [];
-      const pdfs = rows.filter((row) => row.pdf_url).length;
-      if (found) {
-        setStatus(t("找到 {0} 条论文 · {1} 条有 PDF", found, pdfs) + netHint);
-      } else if (state.browserJobRunning || state.browserJobPending) {
-        setStatus(t("浏览器来源检索中…") + netHint);
-      } else if (failed) {
-        setStatus(t("{0} 查询失败", failedSources.join("、")));
-      } else if (exactDoi) {
-        setStatus(t("未找到这个 DOI，请核对编号。"));
-      } else {
-        setStatus(t("没有找到；换个关键词试试"));
-        addNotice(t("没有检索到结果：可换关键词/同义词，或扩大来源"), "info");
-      }
+    flushSearchResults(search);
+    if (!rendering) queueResults();
+    await rendering?.catch(() => {});
+    if (activeSearchController !== controller) return;
+    if (renderError) {
+      addNotice(formatFailure("ScholarSpider", renderError.message), "warn");
+      writeLog("WARNING [ScholarSpider] {0}", logError(renderError));
     }
-    if (failed) {
-      writeLog("WARNING {0} 个来源查询失败：{1}", failed, failedSources.join(", "));
+
+    const entries = Object.entries(search.sourceStatus);
+    const failed = entries.filter(([, status]) => status === "failed").map(([source]) => source);
+    const partial = entries.filter(([, status]) => status === "partial").length;
+    const netHint = (failed.length ? t(" · {0} 个来源查询失败", failed.length) : "")
+      + (partial ? t(" · {0} 个来源仅返回部分结果", partial) : "");
+    const rows = state.results?.rows || [];
+    const found = rows.length;
+    if (found) {
+      setStatus(t("找到 {0} 条论文 · {1} 条有 PDF", found, rows.filter(row => row.pdf_url).length) + netHint);
+    } else if (state.browserJobRunning || state.browserJobPending) {
+      setStatus(t("浏览器来源检索中…") + netHint);
+    } else if (failed.length) {
+      setStatus(t("{0} 查询失败", failed.join("、")));
+    } else if (exactDoi) {
+      setStatus(t("未找到这个 DOI，请核对编号。"));
+    } else {
+      setStatus(t("没有找到；换个关键词试试"));
+      addNotice(t("没有检索到结果：可换关键词/同义词，或扩大来源"), "info");
     }
     writeLog("INFO 完成：{0} 条清单（未下载 PDF）", found);
   } finally {
@@ -312,6 +325,34 @@ async function runApiSourcesLive(topic, sources) {
       updateSearchButton();
     }
   }
+}
+
+function makeSearch(query, sources, years = ["", ""], browser = { rows: [] }) {
+  return {
+    query, sources, years, browser,
+    sourceCounts: Object.fromEntries(sources.map(source => [source, 0])),
+    sourceStatus: {},
+    sourceErrors: {},
+    sourceBatches: sources.map(() => []),
+    timing: { sourceMs: {}, mergeMs: 0, merges: 0, renderMs: 0, renders: 0 },
+  };
+}
+
+let yearSearchTimer;
+function refineSearchYears() {
+  clearTimeout(yearSearchTimer);
+  const previous = state.searchMeta;
+  if (!previous?.sources.length || isDoiQuery(previous.query)) return;
+  yearSearchTimer = setTimeout(() => {
+    if (previous !== state.searchMeta) return;
+    const years = searchYears();
+    if (years.every((year, index) => year === previous.years[index])) return;
+    activeSearchController?.abort();
+    const search = makeSearch(previous.query, previous.sources, years, previous.browser);
+    state.searchMeta = search;
+    clearNotices();
+    void runApiSourcesLive(search);
+  }, 180);
 }
 
 function chosenBrowserSites() {
@@ -339,15 +380,8 @@ function submitQuick() {
     return;
   }
   state.mergeMode = false;
-  state.searchMeta = {
-    query: topic,
-    sources,
-    sourceCounts: Object.fromEntries(sources.map((source) => [source, 0])),
-    sourceErrors: {},
-    sourceBatches: sources.map(() => []),
-    browserRows: [],
-    resultRequest: 0,
-  };
+  const search = makeSearch(topic, sources);
+  state.searchMeta = search;
   hideSuggestions();
   resetResults();
   clearLog();
@@ -377,7 +411,7 @@ function submitQuick() {
     });
   }
   if (sources.length) {
-    void runApiSourcesLive(topic, sources);
+    void runApiSourcesLive(search);
   }
 }
 
@@ -893,7 +927,7 @@ async function boot() {
   wireClosePage();
   wireHelp();
   wireLog();
-  wireResults();
+  wireResults(refineSearchYears);
   wireButtons();
   wireSuggestions();
   // Reserve the height of the largest pack at the current width and font size.

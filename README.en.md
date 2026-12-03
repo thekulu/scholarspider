@@ -32,7 +32,7 @@ py -3 academic_spider.py history
 py -3 academic_spider.py library
 ```
 
-Give `search` a topic, paper title, or DOI, or leave the query blank for a prompt. Use `--sites pubmed` to choose a public API, `--limit 5` to show up to five papers, or `--save 1` to keep the first result.
+Give `search` a topic, paper title, or DOI, or leave the query blank for a prompt. Use `--year-from 2020 --year-to 2025` to limit publication years, `--sites pubmed` to choose a public API, `--limit 5` to show up to five papers, or `--save 1` to keep the first result.
 
 The terminal defaults to English. To use Chinese in the current PowerShell session, run `$env:SCHOLARSPIDER_LANG = 'zh-CN'`.
 
@@ -49,7 +49,7 @@ The command-line options below cover batch searches, browser sources, and file e
 5. Use **Save** beside a paper, then open **Library** in the upper-right corner. **Search history** beside it stores queries automatically. Choose one to search again using your current sources.
 6. Use **Export RIS** to export the filtered list for Zotero.
 
-Year filters use the publication year shown in the current results. Sources can report different years for online publication and journal issues. To locate a specific paper, search by its full title or DOI.
+Changing the year range refreshes the search with sources that support year limits and filters the results. Journal articles use the issue year when that metadata is available.
 
 If you know a paper's Digital Object Identifier (DOI), enter the identifier or its DOI link to look up that paper directly.
 

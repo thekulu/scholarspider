@@ -31,16 +31,51 @@ export async function loadResults(dir) {
   }
 }
 
-/** Render the newest snapshot with the same ordering and deduplication as the CLI. */
-export async function refreshSearchResults(search) {
-  const request = ++search.resultRequest;
-  const batches = [...search.sourceBatches.flat(), search.browserRows].filter(batch => batch.length);
-  const rows = batches.length > 1
-    ? (await post("/api/topic/merge", { batches })).rows
-    : batches[0] || [];
-  if (search !== state.searchMeta || request !== search.resultRequest) return;
-  state.results = { rows: rows.map((row, index) => ({ ...row, topic_rank: index })) };
-  renderResults();
+/** Combine nearby arrivals and keep only one merge request in flight per search. */
+export function refreshSearchResults(search) {
+  search.resultsDirty = true;
+  search.rendering ??= (async () => {
+    while (search === state.searchMeta && search.resultsDirty) {
+      if (!search.resultsFinal) {
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, state.results?.rows?.length ? 120 : 0);
+          search.flushResults = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        search.flushResults = null;
+      }
+      if (search !== state.searchMeta) return;
+      search.resultsDirty = false;
+      const batches = [...search.sourceBatches.flat(), search.browser.rows].filter(batch => batch.length);
+      const start = performance.now();
+      const rows = batches.length > 1
+        ? (await post("/api/topic/merge", { batches })).rows
+        : batches[0] || [];
+      if (search !== state.searchMeta) return;
+      search.timing.mergeMs += performance.now() - start;
+      if (batches.length > 1) search.timing.merges += 1;
+      if (search.resultsDirty) continue;
+      state.results = { rows: rows.map((row, index) => ({ ...row, topic_rank: index })) };
+      const renderStart = performance.now();
+      renderResults();
+      search.timing.renderMs += performance.now() - renderStart;
+      search.timing.renders += 1;
+    }
+  })().finally(() => { search.rendering = null; });
+  return search.rendering;
+}
+
+export function flushSearchResults(search) {
+  search.resultsFinal = true;
+  search.flushResults?.();
+}
+
+export function searchYears() {
+  const from = $("result-year-from").value;
+  const to = $("result-year-to").value;
+  return from && to && from > to ? [to, from] : [from, to];
 }
 
 export function resetResults() {
@@ -53,9 +88,7 @@ export function visibleRows() {
   const term = normalise($("quick-filter").value);
   const language = $("result-language").value;
   const onlyPdf = $("only-oa").checked;
-  let from = Number($("result-year-from").value);
-  let to = Number($("result-year-to").value);
-  if (from && to && from > to) [from, to] = [to, from];
+  const [from, to] = searchYears().map(Number);
   const rows = (state.results?.rows || []).filter((row) => {
     if (language && rowLanguage(row) !== language) return false;
     if (onlyPdf && !row.pdf_url) return false;
@@ -86,7 +119,7 @@ export function renderResults() {
   clear(host);
   const data = state.results;
   const allRows = data?.rows || [];
-  $("result-filters").hidden = !allRows.length;
+  $("result-filters").hidden = !allRows.length && !state.searchMeta?.years?.some(Boolean);
   setDisabled($("export-btn"), true);
   const count = $("filter-count");
   setText(count, "");
@@ -418,7 +451,7 @@ export function exportRis() {
   toast(t("已导出 {0} 条 RIS", rows.length), "ok");
 }
 
-export function wireResults() {
+export function wireResults(onYearChange) {
   fillYearOptions();
   const sortButtons = $$("#sort-tabs button[data-sort]");
   for (const button of sortButtons) {
@@ -437,9 +470,13 @@ export function wireResults() {
     $(id).addEventListener(id === "quick-filter" ? "input" : "change", () => {
       resultPage = 0;
       renderResults();
+      if (id.startsWith("result-year-")) onYearChange();
     });
   }
-  $("reset-filters").addEventListener("click", resetFilters);
+  $("reset-filters").addEventListener("click", () => {
+    resetFilters();
+    onYearChange();
+  });
   $("export-btn").addEventListener("click", exportRis);
   const detail = $("paper-detail");
   if (detail) {

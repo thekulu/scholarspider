@@ -49,6 +49,24 @@ def mixed_topic_query(topic: str) -> str:
     return " ".join(query.split())
 
 
+def complementary_query(topic: str) -> str:
+    """Search core concepts when a method or trial label can hide an original paper."""
+    if not re.fullmatch(r"[a-zA-Z0-9 -]+", topic):
+        return ""
+    core = re.sub(
+        r"\s+(?:long[- ]term (?:experiment|study|trial)s?|randomi[sz]ed trial [a-z]+ \d+)$",
+        "", topic, flags=re.I,
+    )
+    if core == topic or len(core.split()) < 2:
+        return ""
+    return re.sub(r"\bbiodiversity\b", "diversity", core, flags=re.I)
+
+
+def matches_core_concepts(query: str, row: dict) -> bool:
+    metadata = " ".join(str(row.get(field) or "") for field in ("title", "abstract"))
+    return _search_tokens(_normalise_topic(query)) <= _search_tokens(_normalise_topic(metadata))
+
+
 def _search_tokens(text: str) -> set[str]:
     tokens = set()
     for term in re.findall(r"[a-z0-9]+|[\u3400-\u9fff]+", text.lower()):
@@ -89,6 +107,7 @@ def has_topic_evidence(topic: str, row: dict) -> bool:
 
 def _normalise_topic(text: str) -> str:
     text = re.sub(r"医学图像|医疗影像", "医学影像", text.lower())
+    text = re.sub(r"\b(?:biological diversity|biodiversity)\b", "diversity", text)
     if re.search(r"\bdifference[- ]in[- ]differences\b", text):
         text = re.sub(r"\b(?:staggered (?:treatment(?: timing)?|adoption)|"
                       r"variation in treatment timing|multiple time periods)\b",
@@ -146,9 +165,14 @@ def relevance_score(topic: str, row: dict) -> float:
     title_coverage = (len(exact_title_matches) + 0.75 * len(typo_matches)) / len(terms)
     abstract_matches = terms & _search_tokens(abstract)
     coverage = (len(exact_title_matches | abstract_matches) + 0.75 * len(typo_matches - abstract_matches)) / len(terms)
-    impact = min(12.0, math.log1p(max(0, int(row.get("citation_count") or 0))) * 0.9)
-    impact *= coverage
+    citations = math.log1p(max(0, int(row.get("citation_count") or 0)))
+    impact = min(12.0, citations * 0.9) * coverage
     score = rank_score + 16.0 * title_coverage ** 2 + 5.0 * coverage ** 2 + impact
+    if core := complementary_query(topic):
+        if _search_tokens(_normalise_topic(core)) <= title_terms:
+            # A highly cited paper that names the topic can predate later
+            # labels for its study design or trial. Keep this boost bounded.
+            score += min(18.0, citations * 2.0)
     # Author names in queries help distinguish a method's original paper from later uses.
     if author_matches and coverage:
         score += min(8.0, 4.0 * len(author_matches))

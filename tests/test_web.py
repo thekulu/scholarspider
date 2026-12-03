@@ -451,6 +451,36 @@ class TopicSearchTests(unittest.TestCase):
                 result = web.topic_search("Paper", ["openalex"], openalex_page=page)
             self.assertIsNone(result["next_page"])
 
+    def test_broad_query_adds_core_concept_candidates_on_second_openalex_page(self):
+        first = {"title": "Grassland biodiversity productivity", "source_rank": 0}
+        second = {"title": "Plant Diversity and Productivity Experiments in European Grasslands",
+                  "source_rank": 0}
+        noise = {"title": "Ocean diversity and productivity", "source_rank": 1}
+        query = "grassland biodiversity productivity long term experiment"
+        with mock.patch.object(web, "_openalex_page", side_effect=[
+            ([first], True), ([second, noise], False),
+        ]) as page:
+            result = web.topic_search(query, ["openalex"], openalex_page=2)
+        self.assertEqual({row["title"] for row in result["rows"]}, {first["title"], second["title"]})
+        page.assert_called_with("grassland diversity productivity", 1, ("", ""))
+        self.assertEqual(result["next_page"], 3)
+
+    def test_recall_timeout_preserves_completed_primary_results(self):
+        primary = {"title": "Grassland biodiversity productivity", "source_rank": 0}
+        with mock.patch.object(web, "_openalex_page",
+                               side_effect=[([primary], False), TimeoutError("slow")]):
+            result = web.topic_search("grassland biodiversity productivity long term experiment",
+                                      ["openalex"], openalex_page=1)
+        self.assertEqual(result["source_status"], {"openalex": "partial"})
+        self.assertEqual(len(result["rows"]), 1)
+
+    def test_crossref_prefers_print_year_for_a_journal_article(self):
+        row = web._crossref_item_row({
+            "title": ["Paper"], "type": "journal-article",
+            "issued": {"date-parts": [[2022]]}, "published-print": {"date-parts": [[2023, 5]]},
+        })
+        self.assertEqual(row["date"], "2023")
+
     def test_date_filters_are_sent_to_openalex_and_crossref_before_pagination(self):
         years = ("2023", "2023")
         with mock.patch.object(web, "_http_json", return_value={}) as get:
@@ -1356,6 +1386,30 @@ class HttpRouteTests(unittest.TestCase):
             })
             self.assertEqual(spider.main(["history"]), 0)
             self.assertIn("Web query", terminal.getvalue())
+
+    def test_terminal_search_applies_year_range_and_reports_partial(self):
+        from web import search_cli
+
+        rows = [
+            {"title": "Online first only", "date": "2022", "relevance": 9},
+            {"title": "Published in range", "date": "2023", "relevance": 3},
+        ]
+        response = {
+            "rows": rows,
+            "source_status": {"crossref": "partial"},
+            "source_errors": {"crossref": "slow"},
+        }
+        with mock.patch.dict("os.environ", {"SCHOLARSPIDER_LANG": "en"}), mock.patch.object(
+            web, "topic_search", return_value=response,
+        ) as search, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            status = search_cli.main([
+                "search", "paper", "--sites", "crossref", "--year-from", "2023", "--year-to", "2023",
+            ])
+        self.assertEqual(status, 0)
+        search.assert_called_once_with("paper", ["crossref"], years=("2023", "2023"))
+        self.assertIn("Published in range", output.getvalue())
+        self.assertNotIn("Online first only", output.getvalue())
+        self.assertIn("returned partial results", output.getvalue())
 
     def test_topic_search_openalex_page_is_opt_in_and_validated(self):
         with mock.patch.object(web, "topic_search", return_value={"next_page": 2}) as search:

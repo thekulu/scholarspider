@@ -31,8 +31,16 @@ def _version_identity(row: dict) -> str:
 
 
 def _publication_year(row: dict) -> int:
-    match = re.search(r"\b(?:19|20)[0-9]{2}\b", str(row.get("date") or ""))
+    match = re.search(r"(?:19|20)[0-9]{2}", str(row.get("date") or ""))
     return int(match[0]) if match else 0
+
+
+def filter_years(rows: list[dict], years: tuple[str, str]) -> list[dict]:
+    if not any(years):
+        return rows
+    lower, upper = (int(value) if value else None for value in years)
+    return [row for row in rows if (year := _publication_year(row))
+            and (lower is None or year >= lower) and (upper is None or year <= upper)]
 
 
 def rank_key(row: dict) -> tuple:

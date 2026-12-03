@@ -49,13 +49,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 验证项目根目录 Windows 启动器
-        shell: pwsh
-        run: ./scripts/verify-windows-launcher.ps1
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.13.14"
           cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            requirements.txt
+            launcher/windows/requirements.lock
+      - name: 使用锁定依赖构建 Windows 启动器
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+      - name: 验证重建后的 Windows 启动器
+        shell: pwsh
+        run: ./scripts/verify-windows-launcher.ps1
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

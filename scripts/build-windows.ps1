@@ -24,10 +24,26 @@ try {
     @('python313.zip', '.', '..\..\..', 'Lib\site-packages') |
         Set-Content -LiteralPath (Join-Path $runtime 'python313._pth') -Encoding ASCII
 
-    & py -3.13 -m pip install --disable-pip-version-check --only-binary=:all: --platform win_amd64 --no-compile --target $sitePackages -r (Join-Path $repo 'requirements.txt')
+    & py -3.13 -m pip install --disable-pip-version-check --only-binary=:all: --platform win_amd64 --no-deps --no-compile --target $sitePackages -r (Join-Path $repo 'launcher/windows/requirements.lock')
     if ($LASTEXITCODE) { throw "pip failed ($LASTEXITCODE)" }
 
-    & (Join-Path $runtime 'python.exe') -B -c 'import cv2, numpy, pypdf, requests, selenium'
+    $env:SCHOLARSPIDER_RUNTIME_LOCK = Join-Path $repo 'launcher/windows/requirements.lock'
+    try {
+        & (Join-Path $runtime 'python.exe') -B -c @"
+import os
+from importlib.metadata import version
+from pathlib import Path
+for line in Path(os.environ['SCHOLARSPIDER_RUNTIME_LOCK']).read_text().splitlines():
+    if line and not line.startswith('#'):
+        name, expected = line.split('==')
+        actual = version(name)
+        if actual != expected:
+            raise RuntimeError(f'{name}: expected {expected}, installed {actual}')
+import cv2, numpy, pypdf, requests, selenium
+"@
+    } finally {
+        Remove-Item Env:SCHOLARSPIDER_RUNTIME_LOCK
+    }
     if ($LASTEXITCODE) { throw "Python runtime import check failed ($LASTEXITCODE)" }
 
     $sdkVersion = '1.0.3719.77'

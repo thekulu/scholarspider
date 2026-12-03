@@ -86,10 +86,26 @@ def measure(driver, wait, url: str, case: dict) -> dict:
     before = collect_page(driver)
     if before.get("error") or not before.get("meta"):
         raise RuntimeError(f"网页结果读取失败 {before.get('error', '')}")
-    for element_id, value in case.get("filters", {}).items():
-        select = Select(driver.find_element(By.ID, element_id))
-        select.select_by_value(value)
-    after = collect_page(driver) if case.get("filters") else before
+    filters = case.get("filters", {})
+    refine_started = time.monotonic()
+    # One browser task applies both ends so a range sends one remote search.
+    driver.execute_script("""
+        for (const [id, value] of Object.entries(arguments[0])) {
+            const select = document.getElementById(id);
+            select.value = value;
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+    """, filters)
+    if any(name.startswith("result-year-") for name in filters):
+        expected = [filters.get("result-year-from", ""), filters.get("result-year-to", "")]
+        wait.until(lambda page: page.execute_async_script("""
+            const [expected, done] = arguments;
+            import("/js/store.js").then(({state}) =>
+                done(JSON.stringify(state.searchMeta?.years) === JSON.stringify(expected)
+                     && !state.apiSearchRunning));
+        """, expected))
+    after = collect_page(driver) if filters else before
+    refine_seconds = round(time.monotonic() - refine_started, 2) if filters else None
     if after.get("error"):
         raise RuntimeError(f"筛选结果读取失败 {after['error']}")
     initial_ids = [identifiers(row) for row in before["rows"]]
@@ -121,6 +137,8 @@ def measure(driver, wait, url: str, case: dict) -> dict:
         "preset": case.get("preset", "default"), "filters": case.get("filters", {}),
         "selectedSources": chosen, "sourceCounts": meta["sourceCounts"],
         "sourceErrors": meta["sourceErrors"], "firstSeconds": first, "seconds": seconds,
+        "timing": meta.get("timing"), "refineSeconds": refine_seconds,
+        "refineTiming": after["meta"].get("timing") if filters else None,
         "beforeFilter": len(before["rows"]), "visible": len(visible_ids), "status": after["status"],
         "targets": targets, "repeatedGroupsTop10": duplicates, "top10": after["rows"][:TOP],
         "exactDoiOk": doi_ok, "emptyOk": empty_ok,

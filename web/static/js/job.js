@@ -191,7 +191,7 @@ async function finish(status) {
   const jobId = state.jobId;
   if (jobId === finishedJobId) return;
   finishedJobId = jobId;
-  const searchMeta = state.searchMeta;
+  const browser = state.searchMeta?.browser;
   setRunning(false, null);
   if (status !== "done") {
     const titles = { stopped: t("已停止"), failed: t("任务失败") };
@@ -202,11 +202,10 @@ async function finish(status) {
   if (state.mergeMode) {
     try {
       const data = await api(`/api/results${state.resultsDir ? `?dir=${encodeURIComponent(state.resultsDir)}` : ""}`);
-      if (state.jobId !== jobId || state.searchMeta !== searchMeta) return;
-      if (!searchMeta) return;
-      searchMeta.browserRows = data.rows || [];
-      await refreshSearchResults(searchMeta);
-      if (state.searchMeta !== searchMeta || state.jobId !== jobId) return;
+      if (!browser || state.jobId !== jobId || state.searchMeta?.browser !== browser) return;
+      browser.rows = data.rows || [];
+      await refreshSearchResults(state.searchMeta);
+      if (state.searchMeta?.browser !== browser || state.jobId !== jobId) return;
       if (status === "done" && !state.apiSearchRunning) {
         const rows = state.results?.rows || [];
         const pdfs = rows.filter((row) => row.pdf_url).length;
@@ -215,7 +214,7 @@ async function finish(status) {
     } catch (error) {
       toast(t("浏览器站点结果读取失败：{0}", error.message), "err");
     } finally {
-      if (state.searchMeta === searchMeta && state.jobId === jobId) state.mergeMode = false;
+      if (state.searchMeta?.browser === browser && state.jobId === jobId) state.mergeMode = false;
     }
   } else {
     loadResults(state.resultsDir);

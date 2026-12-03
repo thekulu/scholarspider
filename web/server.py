@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
+from spider.search.relevance import complementary_query, matches_core_concepts
 from spider.search.relevance import (
     has_topic_evidence as _has_topic_evidence,
 )
@@ -113,7 +114,7 @@ DEFAULT_PORT = 8765
 PORT_SCAN = 20
 # Protocol 10 shares the final result merge with the CLI. The launcher must replace
 # older services before serving the current frontend.
-WEB_PROTOCOL_VERSION = 11
+WEB_PROTOCOL_VERSION = 12
 BROWSER_SEARCH_SITES = {"cnki", "wanfang", "cqvip"}
 PAGE_OPEN_TIMEOUT = 45
 PAGE_RECONNECT_TIMEOUT = 30
@@ -647,11 +648,38 @@ def _openalex_page(topic: str, page: int, years: tuple[str, str] = ("", "")) -> 
     return rows, more
 
 
+def _add_core_candidates(rows: list[dict], query: str, fetch) -> list[dict]:
+    try:
+        candidates = fetch(query)
+    except _TopicCancelled:
+        raise
+    except Exception as exc:
+        errors = _TOPIC_PARTIAL_ERRORS.get()
+        if errors is not None:
+            errors.append(exc)
+        return rows
+    # Supplemental candidates must cover the core concepts. Ranking still
+    # uses the complete user query and the primary candidates' source order.
+    for rank, candidate in enumerate(candidates, start=_OPENALEX_PAGE_SIZE):
+        if matches_core_concepts(query, candidate):
+            candidate["source_rank"] = rank
+            rows.append(candidate)
+    return rows
+
+
+def _openalex_search_page(topic: str, page: int, years: tuple[str, str]) -> tuple[list[dict], bool]:
+    rows, more = _openalex_page(topic, page, years)
+    extra = complementary_query(topic)
+    if extra and (page == 2 or (page == 1 and not more)):
+        _add_core_candidates(rows, extra, lambda query: _openalex_page(query, 1, years)[0])
+    return rows, more
+
+
 def _openalex_rows(topic: str, years: tuple[str, str] = ("", "")) -> list[dict]:
     rows: list[dict] = []
     for page in range(1, _OPENALEX_MAX_PAGES + 1):
         try:
-            batch, more = _openalex_page(topic, page, years)
+            batch, more = _openalex_search_page(topic, page, years)
         except _TopicCancelled:
             raise
         except Exception as exc:  # a later page can fail after results are already available
@@ -663,7 +691,7 @@ def _openalex_rows(topic: str, years: tuple[str, str] = ("", "")) -> list[dict]:
         rows.extend(batch)
         if not more:
             break
-    return rows[:_OPENALEX_PAGE_SIZE * _OPENALEX_MAX_PAGES]
+    return rows
 
 
 def _openalex_item_row(item: dict) -> dict:
@@ -704,15 +732,18 @@ def _valid_years(years: tuple[str, str]) -> bool:
             and (not lower or not upper or lower <= upper))
 
 
-def _crossref_rows(topic: str, years: tuple[str, str] = ("", "")) -> list[dict]:
+def _crossref_rows(topic: str, years: tuple[str, str] = ("", ""), *,
+                   core_lookup: bool = False) -> list[dict]:
     title_query = re.match(r"^gw\s*-?\s*\d{6}[a-z]?\s*:?\s+(?:observation|detection|discovery)\s+of\b",
                            topic, re.I)
     params = {
-        "query.title" if title_query else "query": topic,
-        "rows": 1000,
-        "select": "title,original-title,issued,is-referenced-by-count,DOI,URL,link,license,abstract,type,"
+        "query.title" if title_query or any(years) or core_lookup else "query": topic,
+        "rows": 250 if core_lookup else 1000,
+        "select": "title,original-title,issued,published-print,is-referenced-by-count,DOI,URL,link,license,abstract,type,"
                   "container-title,author,relation",
     }
+    if core_lookup:
+        params.update(sort="is-referenced-by-count", order="desc")
     date_filter = _date_filter(years, "from-pub-date", "until-pub-date")
     if date_filter:
         params["filter"] = date_filter
@@ -754,6 +785,15 @@ def _crossref_rows(topic: str, years: tuple[str, str] = ("", "")) -> list[dict]:
     return [row for item in items if (row := _crossref_item_row(item))["title"]]
 
 
+def _crossref_search(topic: str, years: tuple[str, str] = ("", "")) -> list[dict]:
+    rows = _crossref_rows(topic, years) if any(years) else _crossref_rows(topic)
+    if extra := complementary_query(topic):
+        for rank, row in enumerate(rows):
+            row.setdefault("source_rank", rank)
+        _add_core_candidates(rows, extra, lambda query: _crossref_rows(query, years, core_lookup=True))
+    return rows
+
+
 def _crossref_open_pdf(item: dict) -> str:
     # Crossref also lists subscription and text-mining PDF endpoints.
     if not any(re.match(r"https?://creativecommons\.org/(licenses|publicdomain)/",
@@ -770,7 +810,9 @@ def _crossref_item_row(item: dict) -> dict:
     original_titles = item.get("original-title") or []
     if isinstance(original_titles, str):
         original_titles = [original_titles]
-    parts = (item.get("issued") or {}).get("date-parts") or [[]]
+    issued = (item.get("issued") or {}).get("date-parts") or [[]]
+    printed = (item.get("published-print") or {}).get("date-parts") or [[]]
+    parts = printed if item.get("type") == "journal-article" and printed[0] else issued
     authors = [entry.get("name") or " ".join(
         entry.get(field) or "" for field in ("given", "family")).strip()
         for entry in item.get("author") or []]
@@ -1430,7 +1472,7 @@ def _source_rows(source: str, query: str) -> list[dict]:
     if source == "openalex":
         rows = _openalex_rows(query)
     elif source == "crossref":
-        rows = _crossref_rows(query)
+        rows = _crossref_search(query)
     elif source == "europepmc":
         rows = _europepmc_rows(query)
     elif source == "openreview":
@@ -1519,6 +1561,7 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
     source_errors: dict[str, str] = {}
     source_errors_en: dict[str, str] = {}
     source_counts: dict[str, int] = {name: 0 for name in allowed}
+    source_status: dict[str, str] = {}
     next_page = None
 
     def run(task):
@@ -1540,10 +1583,10 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
                 if doi:
                     return source, _doi_topic_rows(doi, source), None, None
                 if source == "openalex" and openalex_page is not None:
-                    batch, more = _openalex_page(query, openalex_page, years)
+                    batch, more = _openalex_search_page(query, openalex_page, years)
                     return source, batch, None, openalex_page + 1 if more else None
                 if any(years) and source in TOPIC_CHINESE_SOURCES:
-                    batch = _openalex_rows(query, years) if source == "openalex" else _crossref_rows(query, years)
+                    batch = _openalex_rows(query, years) if source == "openalex" else _crossref_search(query, years)
                     for rank, row in enumerate(batch):
                         row.setdefault("source_rank", rank)
                     return source, batch, None, None
@@ -1574,6 +1617,7 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
             if not doi:
                 batch = [row for row in batch if _has_topic_evidence(query, row)]
             source_counts[source] = source_counts.get(source, 0) + len(batch)
+            source_status[source] = ("partial" if batch else "failed") if error else "complete"
             if error:
                 source_errors[source] = str(error)
                 source_errors_en[source] = english_detail(error)
@@ -1601,6 +1645,7 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
         "sources": allowed,
         "skipped_sources": skipped,
         "source_counts": source_counts,
+        "source_status": source_status,
         "source_errors": source_errors,
         "source_errors_en": source_errors_en,
         **({"next_page": next_page} if openalex_page is not None else {}),

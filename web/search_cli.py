@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from spider.search.results import rank_key
+from spider.search.results import filter_years, rank_key
 
 from . import server
 from .collections_store import read_collections, update_collections
@@ -53,6 +53,10 @@ def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
     if not query:
         parser.error(console_text("检索词不能为空"))
 
+    years = (args.year_from, args.year_to)
+    if not server._valid_years(years):
+        parser.error(console_text("年份范围无效"))
+
     sources = list(server.DEFAULT_TOPIC_SOURCES)
     if args.sites is not None:
         sources = list(dict.fromkeys(site.strip() for site in args.sites.split(",") if site.strip()))
@@ -74,20 +78,23 @@ def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
         print(console_text("无法保存这条历史记录 · %s", error))
     if exact_doi:
         print(console_text("按 DOI 精确查找"))
-    data = server.topic_search(query, sources)
-    rows = sorted(data["rows"], key=rank_key)[:args.limit]
+    data = server.topic_search(query, sources, years=years) if any(years) else server.topic_search(query, sources)
+    matches = filter_years(data["rows"], years)
+    rows = sorted(matches, key=rank_key)[:args.limit]
     for index, row in enumerate(rows, 1):
         print(f"{index}. {row['title']}")
         details = [row.get("date"), row.get("venue"), row.get("site")]
         print("   " + " · ".join(str(value) for value in details if value))
         if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
             print(f"   {link}")
-    print(console_text("显示 %s / %s 篇论文", len(rows), len(data["rows"])))
+    print(console_text("显示 %s / %s 篇论文", len(rows), len(matches)))
     if exact_doi and not rows:
         print(console_text("未找到这个 DOI，请核对编号。"))
     for source, detail in data["source_errors"].items():
         english = data.get("source_errors_en", {}).get(source, detail)
-        print(console_text("来源失败 %s · %s", source, Message(detail, english)))
+        status = data.get("source_status", {}).get(source)
+        message = "来源 %s 仅返回部分结果 · %s" if status == "partial" else "来源失败 %s · %s"
+        print(console_text(message, source, Message(detail, english)))
 
     if args.save is not None:
         if not 1 <= args.save <= len(rows):
@@ -107,6 +114,8 @@ def main(argv: list[str]) -> int:
     search.add_argument("query", nargs="?", help=console_text("留空时交互输入"))
     search.add_argument("--sites", help=console_text("逗号分隔的开放来源"))
     search.add_argument("--limit", type=int, default=20, help=console_text("最多在终端显示多少条"))
+    search.add_argument("--year-from", default="", metavar="YEAR", help=console_text("起始出版年份"))
+    search.add_argument("--year-to", default="", metavar="YEAR", help=console_text("截止出版年份"))
     search.add_argument("--save", type=int, metavar="N", help=console_text("收藏显示清单中的第 N 篇"))
     commands.add_parser("history", help=console_text("查看检索历史"))
     commands.add_parser("library", help=console_text("查看收藏夹"))
