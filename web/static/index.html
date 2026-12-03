@@ -204,6 +204,7 @@
           <option value="en">仅英文</option>
         </select>
         <button type="button" class="btn subtle small" id="export-btn" disabled>导出 RIS</button>
+        <button type="button" class="btn subtle small" id="export-record" disabled>导出检索记录</button>
       </div>
     </header>
     <div class="results-filterbar" id="result-filters" hidden>
@@ -309,6 +310,10 @@
     </header>
     <div id="library-body"></div>
     <div class="modal-actions">
+      <button type="button" class="btn subtle" id="library-export">导出 RIS</button>
+      <button type="button" class="btn subtle" id="library-backup">备份收藏和历史</button>
+      <button type="button" class="btn subtle" id="library-restore">恢复备份</button>
+      <input type="file" id="library-backup-file" accept=".json,application/json" hidden>
       <button type="button" class="btn primary" id="library-ok">关闭</button>
     </div>
   </div>

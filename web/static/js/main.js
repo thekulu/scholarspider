@@ -18,12 +18,12 @@ import {
 } from "./job.js";
 import {
   wireResults, resetResults, refreshSearchResults, openPaperDetail, renderResults,
-  defaultResultLanguage, searchYears, flushSearchResults,
+  defaultResultLanguage, searchYears, flushSearchResults, downloadText, exportRis,
 } from "./results.js";
 import { addNotice, clearNotices, formatFailure, renderNotices } from "./notices.js";
 import {
   listLibrary, listSearches, loadCollections, refreshLibraryButton, removeEntry, removeSearch,
-  recordSearch,
+  recordSearch, createBackup, restoreBackup,
 } from "./library.js";
 
 /* ── 搜索补全 ─────────────────────────────────────────────────────── */
@@ -327,9 +327,9 @@ async function runApiSourcesLive(search) {
   }
 }
 
-function makeSearch(query, sources, years = ["", ""], browser = { rows: [] }) {
+function makeSearch(query, sources, years, browserSites, browser = { rows: [] }) {
   return {
-    query, sources, years, browser,
+    query, sources, years, browserSites, browser, startedAt: new Date().toISOString(),
     sourceCounts: Object.fromEntries(sources.map(source => [source, 0])),
     sourceStatus: {},
     sourceErrors: {},
@@ -342,16 +342,23 @@ let yearSearchTimer;
 function refineSearchYears() {
   clearTimeout(yearSearchTimer);
   const previous = state.searchMeta;
-  if (!previous?.sources.length || isDoiQuery(previous.query)) return;
+  if (!previous || isDoiQuery(previous.query)) return;
   yearSearchTimer = setTimeout(() => {
     if (previous !== state.searchMeta) return;
     const years = searchYears();
     if (years.every((year, index) => year === previous.years[index])) return;
     activeSearchController?.abort();
-    const search = makeSearch(previous.query, previous.sources, years, previous.browser);
+    const search = makeSearch(previous.query, previous.sources, years, previous.browserSites, previous.browser);
+    for (const site of search.browserSites) {
+      search.sourceStatus[site] = previous.sourceStatus[site];
+      search.sourceCounts[site] = previous.sourceCounts[site];
+      search.sourceErrors[site] = previous.sourceErrors[site];
+    }
     state.searchMeta = search;
     clearNotices();
-    void runApiSourcesLive(search);
+    saveSearchHistory(search);
+    if (search.sources.length) void runApiSourcesLive(search);
+    else renderResults();
   }, 180);
 }
 
@@ -361,7 +368,14 @@ function chosenBrowserSites() {
     .filter(Boolean);
 }
 
-function submitQuick() {
+function saveSearchHistory(search) {
+  void recordSearch(search).then((saved) => {
+    if (!saved) addNotice(t("无法保存这条历史记录"), "warn");
+    else if ($("search-history").open) renderHistory();
+  });
+}
+
+function submitQuick(saved) {
   if (state.apiSearchRunning || state.browserJobRunning || state.browserJobPending) return;
 
   const input = $("topic");
@@ -372,27 +386,29 @@ function submitQuick() {
     return;
   }
   const language = topicLanguage(topic);
-  const sources = apiSourcesFor(topic, chosenSources());
-  const browserSites = browserSitesFor(topic, chosenBrowserSites());
+  const selectedSources = saved?.sources?.length || saved?.browserSites?.length
+    ? saved.sources : chosenSources();
+  const selectedBrowser = saved?.browserSites ?? chosenBrowserSites();
+  const years = saved?.years ?? ["", ""];
+  const sources = apiSourcesFor(topic, selectedSources);
+  const browserSites = browserSitesFor(topic, selectedBrowser);
+  if (saved?.sources?.length || saved?.browserSites?.length) restoreSourceSelection(sources, browserSites);
   if (!sources.length && !browserSites.length) {
     toast(language === "zh" ? t("中文主题请选择 OpenAlex/Crossref 或中文库")
                             : t("请至少勾选一个开放接口来源"), "err");
     return;
   }
   state.mergeMode = false;
-  const search = makeSearch(topic, sources);
+  const search = makeSearch(topic, sources, years, browserSites);
   state.searchMeta = search;
   hideSuggestions();
-  resetResults();
+  resetResults(years);
   clearLog();
   clearNotices();
-  void recordSearch(topic, sources).then((saved) => {
-    if (!saved) addNotice(t("无法保存这条历史记录"), "warn");
-    else if ($("search-history").open) renderHistory();
-  });
+  saveSearchHistory(search);
   if ($("current-query")) $("current-query").textContent = topic;
-  const skipped = chosenSources().filter((name) => !sources.includes(name));
-  const ignoredSites = chosenBrowserSites().filter((name) => !browserSites.includes(name));
+  const skipped = selectedSources.filter((name) => !sources.includes(name));
+  const ignoredSites = selectedBrowser.filter((name) => !browserSites.includes(name));
   if (language === "zh" && skipped.length) {
     writeLog("INFO 中文主题：跳过 {0} 个英文接口", skipped.length);
   }
@@ -404,7 +420,9 @@ function submitQuick() {
     // first; the browser rows are merged when the job finishes.
     state.browserJobPending = true;
     updateSearchButton();
-    void startJob("/api/run", { keywords: [topic], sites: browserSites, limit: 10 },
+    void startJob("/api/run", {
+      keywords: [topic], sites: browserSites, limit: 10, year_from: years[0], year_to: years[1],
+    },
       t("检索"), { merge: true }).finally(() => {
       state.browserJobPending = false;
       updateSearchButton();
@@ -419,7 +437,7 @@ function wireButtons() {
   $("theme-btn").addEventListener("click", () => {
     applyTheme(state.theme === "dark" ? "light" : "dark");
   });
-  $("search-btn").addEventListener("click", submitQuick);
+  $("search-btn").addEventListener("click", () => submitQuick());
   $("topic").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -532,6 +550,17 @@ function applyPack(pack, label) {
   if (summary) summary.title = t("当前学科包：{0}", label || pack);
 }
 
+function restoreSourceSelection(sources, browserSites) {
+  const wanted = new Set(sources);
+  const keys = [...new Set(Object.values(PACK_VENUES).flat())];
+  $("pack-venues").replaceChildren(...keys.filter(key =>
+    wanted.has(DIRECT_PACK_SOURCES.has(key) ? key : `venue:${key}`),
+  ).map(key => packVenueLabel(key, true)));
+  setSelectedSources(sources);
+  for (const box of $$("#browser-sources input[data-site]")) box.checked = browserSites.includes(box.dataset.site);
+  $("preset-menu").querySelector("summary").removeAttribute("title");
+}
+
 function wireSourcePreset() {
   const menu = $("preset-menu");
   if (!menu) return;
@@ -560,6 +589,7 @@ function renderLibrary() {
   if (!body) return;
   clear(body);
   const items = listLibrary();
+  $("library-export").disabled = !items.length;
   if (!items.length) {
     body.append(el("p", { class: "hint", text: t("收藏夹是空的。结果行点“收藏”即可加入。") }));
     return;
@@ -610,6 +640,30 @@ function wireLibrary() {
     dialog.showModal();
   });
   $("library-close")?.addEventListener("click", () => dialog.close());
+  $("library-export").addEventListener("click", () => exportRis(listLibrary().map(entry => entry.row)));
+  $("library-backup").addEventListener("click", async () => {
+    try {
+      const data = await createBackup();
+      downloadText("scholarspider-backup.json", JSON.stringify(data, null, 2), "application/json");
+    } catch {
+      toast(t("无法导出收藏和历史备份"), "err");
+    }
+  });
+  const input = $("library-backup-file");
+  $("library-restore").addEventListener("click", () => input.click());
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      await restoreBackup(JSON.parse(await file.text()));
+      renderLibrary();
+      renderResults();
+      toast(t("已恢复备份，已存在的条目保留原内容"), "ok");
+    } catch (error) {
+      toast(error instanceof SyntaxError ? t("收藏备份格式无效") : error.message, "err");
+    }
+  });
   $("library-ok")?.addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
@@ -626,7 +680,8 @@ function renderHistory() {
     body.append(el("p", { text: t("还没有检索记录。") }));
     return;
   }
-  for (const { query, savedAt } of entries) {
+  for (const entry of entries) {
+    const { query, savedAt, years } = entry;
     const search = el("button", {
       class: "btn subtle history-query",
       type: "button", text: query,
@@ -634,11 +689,12 @@ function renderHistory() {
       onclick: () => {
         $("topic").value = query;
         dialog.close();
-        submitQuick();
+        submitQuick(entry);
       },
     });
     const timestamp = Date.parse(savedAt);
     const item = el("div", { class: "history-item" }, search);
+    if (years?.some(Boolean)) item.append(el("span", { class: "hint", text: years.join("–") }));
     if (Number.isFinite(timestamp)) {
       item.append(el("time", {
         class: "hint",

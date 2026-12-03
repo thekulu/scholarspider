@@ -48,7 +48,7 @@ from spider.search.results import (
 )
 
 if __package__:
-    from .collections_store import read_collections, update_collections
+    from .collections_store import read_collections, restore_collections, update_collections
     from .localization import (
         LOG_FRAME_PREFIX,
         LocalizedFormatter,
@@ -59,7 +59,7 @@ if __package__:
         message,
     )
 else:
-    from collections_store import read_collections, update_collections
+    from collections_store import read_collections, restore_collections, update_collections
     from localization import (
         LOG_FRAME_PREFIX,
         LocalizedFormatter,
@@ -114,7 +114,7 @@ DEFAULT_PORT = 8765
 PORT_SCAN = 20
 # Protocol 10 shares the final result merge with the CLI. The launcher must replace
 # older services before serving the current frontend.
-WEB_PROTOCOL_VERSION = 12
+WEB_PROTOCOL_VERSION = 13
 BROWSER_SEARCH_SITES = {"cnki", "wanfang", "cqvip"}
 PAGE_OPEN_TIMEOUT = 45
 PAGE_RECONNECT_TIMEOUT = 30
@@ -724,6 +724,18 @@ def _date_filter(years: tuple[str, str], lower_field: str, upper_field: str) -> 
         f"{lower_field}:{lower}-01-01" if lower else "",
         f"{upper_field}:{upper}-12-31" if upper else "",
     ) if part)
+
+
+def browser_search_args(keywords: list[str], sites: list[str], output: Path,
+                        limit: int, years: tuple[str, str]) -> list[str]:
+    argv = [f"--keyword={keyword.strip()}" for keyword in keywords]
+    argv += ["--sites", ",".join(dict.fromkeys(sites)), "--limit", str(limit),
+             "--output", str(output), "--headed", "--workers", "1", "--no-pdf",
+             "--profile", str(WORK_ROOT / "out" / "web-browser-profile")]
+    for option, year in zip(("--year-from", "--year-to"), years, strict=True):
+        if year:
+            argv += [option, year]
+    return argv
 
 
 def _valid_years(years: tuple[str, str]) -> bool:
@@ -2256,6 +2268,31 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- handlers ---------------------------------------------------------
 
+    @staticmethod
+    def _valid_collection_entries(name, entries, mode="merge"):
+        def valid_entry(item):
+            if not isinstance(item, dict) or not isinstance(item.get("key"), str) or not item["key"]:
+                return False
+            if mode == "remove":
+                return True
+            if name == "library":
+                row = item.get("row")
+                tags = item.get("tags", [])
+                return (isinstance(row, dict) and isinstance(tags, list)
+                        and all(isinstance(tag, str) for tag in tags)
+                        and isinstance(item.get("note", ""), str))
+            sources = item.get("sources")
+            browser = item.get("browserSites", [])
+            years = item.get("years", ["", ""])
+            return (isinstance(item.get("query"), str)
+                    and isinstance(sources, list) and all(isinstance(source, str) for source in sources)
+                    and isinstance(browser, list)
+                    and all(isinstance(site, str) and site in BROWSER_SEARCH_SITES for site in browser)
+                    and isinstance(years, list) and len(years) == 2
+                    and all(isinstance(year, str) for year in years) and _valid_years(tuple(years)))
+
+        return isinstance(entries, list) and all(map(valid_entry, entries))
+
     def _collections(self, body=None):
         path = DEFAULT_RUNS_DIR.parent / "collections.json"
         if body is None:
@@ -2264,26 +2301,24 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 return self._error(500, "读取本机收藏数据失败")
 
+        if "backup" in body:
+            backup = body["backup"]
+            if (not isinstance(backup, dict) or type(backup.get("version")) is not int
+                    or backup["version"] != 1
+                    or not all(self._valid_collection_entries(name, backup.get(name))
+                               for name in ("library", "searches"))):
+                return self._error(400, "收藏备份格式无效")
+            try:
+                return self._json(restore_collections(path, backup))
+            except (OSError, ValueError):
+                return self._error(500, "写入本机收藏数据失败")
+
         name = body.get("collection")
         mode = body.get("mode")
-        entries = body.get("entries", [])
         if name not in ("library", "searches") or mode not in ("merge", "save", "remove"):
             return self._error(400, "收藏操作无效")
-
-        def valid_entry(item):
-            if not isinstance(item, dict) or not isinstance(item.get("key"), str) or not item["key"]:
-                return False
-            if mode == "remove":
-                return True
-            if name == "library":
-                return (isinstance(item.get("row"), dict)
-                        and isinstance(item.get("tags", []), list)
-                        and isinstance(item.get("note", ""), str))
-            return (isinstance(item.get("query"), str)
-                    and isinstance(item.get("sources"), list)
-                    and all(isinstance(source, str) for source in item["sources"]))
-
-        if not isinstance(entries, list) or not all(map(valid_entry, entries)):
+        entries = body.get("entries", [])
+        if not self._valid_collection_entries(name, entries, mode):
             return self._error(400, "收藏记录格式无效")
         try:
             return self._json(update_collections(path, name, mode, entries))
@@ -2527,13 +2562,7 @@ class Handler(BaseHTTPRequestHandler):
             if _current_job() is not None:
                 return self._error(409, "浏览器检索正在运行，请等待完成")
             output = _new_run_dir(f"{keywords[0]}-{uuid.uuid4().hex[:8]}")
-            argv = [f"--keyword={keyword.strip()}" for keyword in keywords]
-            argv += ["--sites", ",".join(dict.fromkeys(sites)), "--limit", str(limit),
-                     "--output", str(output), "--headed", "--workers", "1", "--no-pdf",
-                     "--profile", str(WORK_ROOT / "out" / "web-browser-profile")]
-            for option, year in zip(("--year-from", "--year-to"), years, strict=True):
-                if year:
-                    argv += [option, year]
+            argv = browser_search_args(keywords, sites, output, limit, years)
             job = _launch("run", argv, output, "浏览器文献检索")
         if job.status == "failed" and job.returncode is None:
             return self._error(500, job.error)

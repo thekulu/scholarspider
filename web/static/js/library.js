@@ -143,8 +143,23 @@ function historyEntry(query, sources, savedAt) {
   return { key: `history:${text.toLowerCase()}`, query: text, sources, savedAt };
 }
 
-export function recordSearch(query, sources) {
-  return write(SEARCH_KEY, "save", [historyEntry(query, sources, new Date().toISOString())]);
+export function recordSearch({ query, sources, startedAt, years, browserSites }) {
+  return write(SEARCH_KEY, "save", [{ ...historyEntry(query, sources, startedAt), years, browserSites }]);
+}
+
+export async function createBackup() {
+  await writes;
+  const data = await api("/api/collections");
+  return { version: 1, ...data };
+}
+
+export function restoreBackup(backup) {
+  const pending = writes.then(async () => {
+    collections = await post("/api/collections", { backup });
+    refreshLibraryButton();
+  });
+  writes = pending.catch(() => {});
+  return pending;
 }
 
 export function listSearches() {

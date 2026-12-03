@@ -914,6 +914,7 @@ select {
   gap: 8px;
   z-index: 50;
   max-width: min(420px, calc(100vw - 36px));
+  pointer-events: none;
 }
 
 .toast {
@@ -2637,6 +2638,7 @@ body {
   overflow-wrap: anywhere;
 }
 #library .modal-card { max-height: 85vh; overflow-y: auto; }
+#library .modal-actions { flex-wrap: wrap; }
 
 @media (max-width: 800px) {
   #results .topic-results,

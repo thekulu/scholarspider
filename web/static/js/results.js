@@ -78,9 +78,11 @@ export function searchYears() {
   return from && to && from > to ? [to, from] : [from, to];
 }
 
-export function resetResults() {
+export function resetResults(years = ["", ""]) {
   state.results = null;
   clearFilters($("result-language").value);
+  $("result-year-from").value = years[0];
+  $("result-year-to").value = years[1];
   renderResults();
 }
 
@@ -114,6 +116,11 @@ export function visibleRows() {
   return { rows };
 }
 
+export function updateExportRecordButton() {
+  setDisabled($("export-record"), !state.searchMeta || !state.results || state.mergeMode
+    || state.apiSearchRunning || state.browserJobRunning || state.browserJobPending);
+}
+
 export function renderResults() {
   const host = $("results");
   clear(host);
@@ -121,6 +128,7 @@ export function renderResults() {
   const allRows = data?.rows || [];
   $("result-filters").hidden = !allRows.length && !state.searchMeta?.years?.some(Boolean);
   setDisabled($("export-btn"), true);
+  updateExportRecordButton();
   const count = $("filter-count");
   setText(count, "");
   if (!data) return;
@@ -147,8 +155,19 @@ function emptyState(title, text) {
 const PAGE_SIZE = 100;
 let resultPage = 0;
 
+function paperUrl(value) {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
 function openPdf(url) {
-  window.open(url, "_blank", "noopener");
+  const target = paperUrl(url);
+  if (target) window.open(target, "_blank", "noopener");
 }
 
 function rowLanguage(row) {
@@ -277,7 +296,8 @@ export function openPaperDetail(row) {
   if (row.url) links.push([t("原文"), String(row.url)]);
   const seen = new Set();
   const list = el("div", { class: "paper-links" });
-  for (const [label, url] of links) {
+  for (const [label, value] of links) {
+    const url = paperUrl(value);
     if (!url || seen.has(url)) continue;
     seen.add(url);
     list.append(el("a", {
@@ -370,7 +390,7 @@ function rowsGroup(rows) {
         class: "btn subtle small action-original",
         text: t("原文"),
         title: t("打开来源页面"),
-        onclick: () => window.open(original, "_blank", "noopener"),
+        onclick: () => openPdf(original),
       }));
     }
   });
@@ -394,7 +414,7 @@ function rowsGroup(rows) {
   return node;
 }
 
-function downloadText(filename, body, type) {
+export function downloadText(filename, body, type) {
   const blob = new Blob([body], { type });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -418,7 +438,7 @@ function authorList(row) {
 
 function exportType(row) {
   const type = String(row.type || "").toLowerCase();
-  if (type.includes("proceedings") || type === "conference-paper") return ["CPAPER", "inproceedings", "booktitle"];
+  if (type.includes("proceedings") || type === "conference-paper") return "CPAPER";
   if (type.includes("preprint") || type === "posted-content" || row.site === "arxiv") return "UNPB";
   if (type === "book") return "BOOK";
   if (type === "book-chapter") return "CHAP";
@@ -426,29 +446,50 @@ function exportType(row) {
   return "JOUR";
 }
 
-export function exportRis() {
-  const { rows } = visibleRows();
+function exportStem(search) {
+  return search ? `scholarspider-${search.startedAt.replace(/[:.]/g, "-")}` : `scholarspider-${exportDate()}`;
+}
+
+export function exportRis(rows, stem = "scholarspider-library") {
   if (!rows.length) {
     toast(t("当前没有可导出的条目"), "err");
     return;
   }
+  const field = value => String(value ?? "").replace(/\s+/g, " ").trim();
   const chunks = rows.map((row) => {
     const lines = [
-      `TY  - ${exportType(row)}`,
-      `TI  - ${row.title || ""}`,
-      `PY  - ${yearOf(row.date) || ""}`,
-      `JO  - ${row.venue || row.site || ""}`,
-      `DO  - ${String(row.doi || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")}`,
-      `UR  - ${row.pdf_url || row.url || ""}`,
-      `AB  - ${row.abstract || ""}`,
+      `TY  - ${exportType(row)}`, `TI  - ${field(row.title)}`, `PY  - ${yearOf(row.date)}`,
+      `JO  - ${field(row.venue || row.site)}`,
+      `DO  - ${field(row.doi).replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")}`,
+      `UR  - ${field(row.pdf_url || row.url)}`, `AB  - ${field(row.abstract)}`,
+      ...authorList(row).split(";").filter(Boolean).map(author => `AU  - ${field(author)}`),
+      "ER  - ", "",
     ];
-    for (const author of authorList(row).split(";").filter(Boolean)) lines.push(`AU  - ${author.trim()}`);
-    lines.push("ER  - ", "");
     return lines.join("\n");
   });
-  downloadText(`scholarspider-${exportDate()}.ris`,
-               chunks.join("\n"), "application/x-research-info-systems;charset=utf-8");
+  downloadText(`${stem}.ris`, chunks.join("\n"), "application/x-research-info-systems;charset=utf-8");
   toast(t("已导出 {0} 条 RIS", rows.length), "ok");
+}
+
+function exportSearchRecord() {
+  const search = state.searchMeta;
+  if (!search || $("export-record").disabled) return;
+  const { rows } = visibleRows();
+  const record = {
+    query: search.query,
+    searchedAt: search.startedAt,
+    exportedAt: new Date().toISOString(),
+    years: searchYears(),
+    filters: { language: $("result-language").value, text: $("quick-filter").value,
+      openAccessOnly: $("only-oa").checked, order: resultSort },
+    sources: Object.fromEntries([...search.sources, ...search.browserSites].map(source => [
+      source, { status: search.sourceStatus[source] || "unknown",
+        count: search.sourceCounts[source] ?? null, error: search.sourceErrors[source] ?? null },
+    ])),
+    exportedCount: rows.length,
+    papers: rows.map(({ title, doi, date, site, url }) => ({ title, doi, year: yearOf(date), site, url })),
+  };
+  downloadText(`${exportStem(search)}.search.json`, JSON.stringify(record, null, 2), "application/json");
 }
 
 export function wireResults(onYearChange) {
@@ -477,7 +518,8 @@ export function wireResults(onYearChange) {
     resetFilters();
     onYearChange();
   });
-  $("export-btn").addEventListener("click", exportRis);
+  $("export-btn").addEventListener("click", () => exportRis(visibleRows().rows, exportStem(state.searchMeta)));
+  $("export-record").addEventListener("click", exportSearchRecord);
   const detail = $("paper-detail");
   if (detail) {
     $("paper-detail-close")?.addEventListener("click", () => detail.close());

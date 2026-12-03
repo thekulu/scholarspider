@@ -13,7 +13,7 @@
 在 **64 位 Windows 10 / 11** 上，从 GitHub 的 **Code → Download ZIP** 下载整个项目并解压。打开解压后的项目文件夹，双击带蜘蛛图标的 **ScholarSpider.exe**。
 首次启动会自动准备内置 Python，并在 ScholarSpider 窗口里打开网页。窗口使用 Microsoft Edge WebView2 Runtime。输入研究主题后点 **检索**。
 
-点窗口右上角 **X** 或页脚 **关闭此页** 会显示同一个退出提醒，可勾选 **以后不再提示**。在 **怎么用** 中可以恢复提醒。关闭最后一个 ScholarSpider 页面后，服务会在几秒内停止，并结束正在进行的检索。刷新页面或只关闭其中一个页面时，服务会继续运行。
+点窗口右上角 **X** 或页脚 **关闭此页** 会显示同一个退出提醒。勾选 **以后不再提示** 并确认关闭后，下次会直接关闭。在 **怎么用** 中可以恢复提醒。关闭最后一个 ScholarSpider 页面后，服务会在几秒内停止，并结束正在进行的检索。刷新页面或只关闭其中一个页面时，服务会继续运行。
 
 如果启动时提示缺少 WebView2，可安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，然后再次双击启动。
 
@@ -32,6 +32,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 py -3 -m pip install -r requirements.txt
 py -3 academic_spider.py search "Attention Is All You Need"
 py -3 academic_spider.py history
+py -3 academic_spider.py history --rerun 1
 py -3 academic_spider.py library
 ```
 
@@ -51,8 +52,10 @@ py -3 academic_spider.py library
 2. 点"检索"，结果边返回边显示
 3. 英文界面默认筛选英文论文。要同时看中文和其他语言，在结果栏选择 **All languages**（全部语言）
 4. 点 **下载 PDF** 打开可用的开放全文，或点 **原文** 访问来源页
-5. 点论文旁的 **收藏**，之后从网页右上角打开 **收藏夹**。旁边的 **历史记录** 自动记录检索词，点一条即可用当前来源再次检索
-6. 点 **导出 RIS** 导出当前筛选结果，可导入 Zotero
+5. 点论文旁的 **收藏**，之后从网页右上角打开 **收藏夹**。旁边的 **历史记录** 保存每个检索词最近一次使用的来源和年份，点一条即可恢复条件并检索
+6. 点 **导出 RIS** 导出当前筛选结果供 Zotero 使用。需要记录检索过程时，再点 **导出检索记录**，保存对应的年份、来源状态和论文清单。
+
+在 **收藏夹** 点击 **导出 RIS** 可导出全部收藏。换电脑或升级前，可在同一窗口备份收藏和历史，并在新项目里恢复备份。恢复时会添加缺少的条目，已有条目的标签和笔记优先保留。
 
 年份筛选会按所选范围重新查询支持年份的开放来源，并筛选清单。资料可用时，期刊论文优先显示正式卷期年份。
 

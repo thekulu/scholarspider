@@ -55,7 +55,24 @@ def update_collections(path: Path, name: str, mode: str, entries: list[dict]) ->
             elif key not in items or mode == "save":
                 items[key] = item
         data[name] = list(items.values())
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(path)
+        _write(path, data)
+        return data
+
+
+def _write(path: Path, data: dict) -> None:
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+def restore_collections(path: Path, backup: dict) -> dict:
+    """Merge missing entries from a validated backup in one write."""
+    with _locked(path):
+        data = _read(path)
+        for name in ("library", "searches"):
+            items = {item["key"]: item for item in data[name]}
+            for entry in backup[name]:
+                items.setdefault(entry["key"], entry)
+            data[name] = list(items.values())
+        _write(path, data)
         return data

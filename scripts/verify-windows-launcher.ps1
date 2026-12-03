@@ -62,3 +62,6 @@ try {
         }
     }
 }
+
+& $embedded.FullName -B (Join-Path $PSScriptRoot 'verify-windows-window.py')
+if ($LASTEXITCODE) { throw 'Native Windows window verification failed.' }

@@ -1367,6 +1367,39 @@ class HttpRouteTests(unittest.TestCase):
                 "collection": "library", "mode": "remove", "entries": [{"key": entry["key"]}],
             })[1]["library"], [])
 
+    def test_backup_restore_merges_both_collections_in_one_write(self):
+        existing = {"key": "doi:10.1/test", "row": {"title": "Existing"}, "note": "local"}
+        added = {"key": "title:newpaper", "row": {"title": "New paper"},
+                 "tags": ["methods"], "note": "backup note"}
+        search = {"key": "history:term", "query": "term", "sources": ["crossref"],
+                  "years": ["2020", "2023"], "browserSites": []}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"):
+            self.assertEqual(self._post("/api/collections", {
+                "collection": "library", "mode": "save", "entries": [existing],
+            })[0], 200)
+            backup = {"version": 1, "library": [{**existing, "note": "remote"}, added], "searches": [search]}
+            status, restored = self._post("/api/collections", {"backup": backup})
+            self.assertEqual(status, 200)
+            self.assertEqual(restored, {"library": [existing, added], "searches": [search]})
+            invalid = {**backup, "library": [], "searches": [{**search, "years": ["2023", "2020"]}]}
+            self._refused("POST", "/api/collections", {"backup": invalid})
+            self.assertEqual(json.loads(self._get("/api/collections")[1]), restored)
+
+    def test_terminal_replays_web_history_with_saved_sources_and_years(self):
+        from web import search_cli
+
+        entry = {"key": "history:study", "query": "study", "sources": ["crossref"],
+                 "years": ["2023", "2023"], "browserSites": []}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"):
+            self.assertEqual(self._post("/api/collections", {
+                "collection": "searches", "mode": "save", "entries": [entry],
+            })[0], 200)
+            with mock.patch.object(web, "topic_search", return_value={"rows": [], "source_errors": {}}) as search:
+                self.assertEqual(search_cli.main(["history", "--rerun", "1"]), 0)
+            search.assert_called_once_with("study", ["crossref"], years=("2023", "2023"))
+
     def test_terminal_and_web_share_search_history_and_favorites(self):
         row = {"title": "Paper", "doi": "10.1234/example", "site": "crossref", "relevance": 100}
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(

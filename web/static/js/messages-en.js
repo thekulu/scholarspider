@@ -1,5 +1,11 @@
 // English text for UI labels, help, and messages. Keep numbered placeholders in translations.
 export const english = {
+  "备份收藏和历史": "Back up library and history",
+  "恢复备份": "Restore backup",
+  "无法导出收藏和历史备份": "Could not export the backup",
+  "收藏备份格式无效": "Invalid library backup",
+  "已恢复备份，已存在的条目保留原内容": "Backup restored. Existing entries kept.",
+  "导出检索记录": "Export search record",
   "检索学术论文": "Find academic papers",
   "检索工具": "Search tools",
   "历史记录": "Search history",

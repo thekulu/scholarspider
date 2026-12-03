@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
+import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from spider.search.results import filter_years, rank_key
+from spider.search.results import filter_years, merge_batches, rank_key
 
 from . import server
 from .collections_store import read_collections, update_collections
@@ -22,15 +25,23 @@ def _paper_key(row: dict) -> str:
     return f"title:{title}"
 
 
-def _print_history(path: Path) -> None:
-    entries = read_collections(path)["searches"]
-    seen = set()
-    for entry in sorted(entries, key=lambda item: item.get("savedAt") or "", reverse=True):
-        query = entry["query"].strip()
-        if query and query.lower() not in seen:
-            print(query)
-            seen.add(query.lower())
-    if not seen:
+def _history(path: Path) -> list[dict]:
+    entries = sorted(read_collections(path)["searches"],
+                     key=lambda entry: str(entry.get("savedAt") or ""), reverse=True)
+    unique = {}
+    for entry in entries:
+        if query := entry["query"].strip():
+            unique.setdefault(query.lower(), entry)
+    return list(unique.values())
+
+
+def _print_history(entries: list[dict]) -> None:
+    for number, entry in enumerate(entries, 1):
+        sources = ", ".join([*entry.get("sources", []), *entry.get("browserSites", [])])
+        years = entry.get("years", [])
+        details = [part for part in (sources, "–".join(years) if any(years) else "") if part]
+        print(f"{number}. {entry['query']}" + (f" · {' · '.join(details)}" if details else ""))
+    if not entries:
         print(console_text("还没有检索记录。"))
 
 
@@ -45,7 +56,7 @@ def _print_library(path: Path) -> None:
             print(f"  {link}")
 
 
-def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
+def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=()) -> int:
     try:
         query = (args.query if args.query is not None else input(console_text("请输入研究主题："))).strip()
     except EOFError:
@@ -61,7 +72,7 @@ def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
     if args.sites is not None:
         sources = list(dict.fromkeys(site.strip() for site in args.sites.split(",") if site.strip()))
         unknown = set(sources) - set(server.TOPIC_SOURCES)
-        if not sources or unknown:
+        if (not sources and not browser_sites) or unknown:
             parser.error(console_text("请选择开放检索来源：%s",
                                       ", ".join(sorted(unknown or server.DEFAULT_TOPIC_SOURCES))))
     exact_doi = bool(server.query_doi(query))
@@ -73,12 +84,30 @@ def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
     try:
         update_collections(path, "searches", "save", [{
             "key": f"history:{query.lower()}", "query": query, "sources": sources, "savedAt": now,
+            "years": list(years), "browserSites": list(browser_sites),
         }])
     except (OSError, ValueError) as error:
         print(console_text("无法保存这条历史记录 · %s", error))
     if exact_doi:
         print(console_text("按 DOI 精确查找"))
-    data = server.topic_search(query, sources, years=years) if any(years) else server.topic_search(query, sources)
+    data = {"rows": [], "source_errors": {}}
+    api_error = None
+    if sources:
+        try:
+            data = server.topic_search(query, sources, years=years) if any(years) else server.topic_search(query, sources)
+        except server.TopicSearchError as error:
+            if not browser_sites:
+                raise
+            api_error = error
+            print(console_text("操作失败 · %s", error))
+    browser_error = False
+    if browser_sites:
+        with tempfile.TemporaryDirectory(prefix="scholarspider-history-") as folder:
+            output = Path(folder)
+            flags = server.browser_search_args([query], list(browser_sites), output, 10, years)
+            done = subprocess.run([sys.executable, str(server.SPIDER), *flags], check=False)
+            browser_error = done.returncode != 0
+            data["rows"] = merge_batches([data["rows"], server.run_records(output)["rows"]])
     matches = filter_years(data["rows"], years)
     rows = sorted(matches, key=rank_key)[:args.limit]
     for index, row in enumerate(rows, 1):
@@ -104,7 +133,7 @@ def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
             "key": _paper_key(row), "row": row, "savedAt": now,
         }])
         print(console_text("已收藏 %s", row["title"]))
-    return 0
+    return int(not rows and (bool(api_error) or browser_error))
 
 
 def main(argv: list[str]) -> int:
@@ -117,14 +146,28 @@ def main(argv: list[str]) -> int:
     search.add_argument("--year-from", default="", metavar="YEAR", help=console_text("起始出版年份"))
     search.add_argument("--year-to", default="", metavar="YEAR", help=console_text("截止出版年份"))
     search.add_argument("--save", type=int, metavar="N", help=console_text("收藏显示清单中的第 N 篇"))
-    commands.add_parser("history", help=console_text("查看检索历史"))
+    history = commands.add_parser("history", help=console_text("查看检索历史"))
+    history.add_argument("--rerun", type=int, metavar="N", help=console_text("重跑历史列表中的第 N 条"))
     commands.add_parser("library", help=console_text("查看收藏夹"))
     args = parser.parse_args(argv)
     configure_console_logging()
     path = server.DEFAULT_RUNS_DIR.parent / "collections.json"
     try:
         if args.command == "history":
-            _print_history(path)
+            entries = _history(path)
+            if args.rerun is None:
+                _print_history(entries)
+            else:
+                if not 1 <= args.rerun <= len(entries):
+                    history.error(console_text("历史记录编号无效"))
+                entry = entries[args.rerun - 1]
+                browser_sites = [site for site in entry.get("browserSites", []) if site in server.BROWSER_SEARCH_SITES]
+                query = entry["query"]
+                sources = [site for site in entry.get("sources", []) if site in server.TOPIC_SOURCES]
+                lower, upper = entry.get("years", ["", ""])
+                replay = argparse.Namespace(query=query, sites=",".join(sources) if sources or browser_sites else None,
+                                            year_from=lower, year_to=upper, limit=20, save=None)
+                return _search(replay, history, path, browser_sites)
         elif args.command == "library":
             _print_library(path)
         else:

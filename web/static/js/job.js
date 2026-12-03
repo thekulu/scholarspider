@@ -13,7 +13,7 @@ import { fmtTime } from "./format.js";
 import { state } from "./store.js";
 import { appendLines, logError, logText, writeLog } from "./log.js";
 import { toast } from "./ui.js";
-import { loadResults, refreshSearchResults } from "./results.js";
+import { loadResults, refreshSearchResults, updateExportRecordButton } from "./results.js";
 import { addNotice, formatFailure } from "./notices.js";
 
 export const STATE_TEXT = {
@@ -31,6 +31,7 @@ export function updateSearchButton() {
   const button = $("search-btn");
   const running = state.apiSearchRunning || state.browserJobRunning || state.browserJobPending;
   setDisabled(button, running);
+  updateExportRecordButton();
   for (const example of $$("[data-help-example], [data-history-query]")) setDisabled(example, running);
   setText(button, running ? t("检索中…") : t("检索"));
 }
@@ -165,6 +166,18 @@ export function handleEvent(event) {
 }
 
 function applyJobState(job) {
+  if (state.mergeMode && state.searchMeta) {
+    const search = state.searchMeta;
+    for (const [site, result] of Object.entries(job.sites || {})) {
+      search.sourceCounts[site] = result.candidates ?? null;
+      search.sourceStatus[site] = result.state === "failed" || result.state === "blocked"
+        ? (result.candidates ? "partial" : "failed")
+        : job.status === "done" ? "complete" : result.state;
+      if (["failed", "blocked"].includes(result.state) && result.detail) {
+        search.sourceErrors[site] = result.detail;
+      }
+    }
+  }
   if (state.jobId !== job.id) jobLines = 0;
   state.jobId = job.id;
   state.resultsDir = job.output;
@@ -204,6 +217,11 @@ async function finish(status) {
       const data = await api(`/api/results${state.resultsDir ? `?dir=${encodeURIComponent(state.resultsDir)}` : ""}`);
       if (!browser || state.jobId !== jobId || state.searchMeta?.browser !== browser) return;
       browser.rows = data.rows || [];
+      const search = state.searchMeta;
+      for (const site of search.browserSites) {
+        search.sourceCounts[site] = browser.rows.filter(row => row.site === site).length;
+        search.sourceStatus[site] ??= status === "done" ? "complete" : "failed";
+      }
       await refreshSearchResults(state.searchMeta);
       if (state.searchMeta?.browser !== browser || state.jobId !== jobId) return;
       if (status === "done" && !state.apiSearchRunning) {
@@ -214,7 +232,10 @@ async function finish(status) {
     } catch (error) {
       toast(t("浏览器站点结果读取失败：{0}", error.message), "err");
     } finally {
-      if (state.searchMeta?.browser === browser && state.jobId === jobId) state.mergeMode = false;
+      if (state.searchMeta?.browser === browser && state.jobId === jobId) {
+        state.mergeMode = false;
+        updateExportRecordButton();
+      }
     }
   } else {
     loadResults(state.resultsDir);
@@ -238,7 +259,14 @@ export async function startJob(path, body, label, { merge = false } = {}) {
     toast(t("{0}已启动", label));
     return data;
   } catch (error) {
-    if (merge) state.mergeMode = false;
+    if (merge) {
+      const search = state.searchMeta;
+      for (const site of search.browserSites) {
+        search.sourceStatus[site] = "failed";
+        search.sourceErrors[site] = error.message;
+      }
+      state.mergeMode = false;
+    }
     addNotice(t("浏览器任务：{0}", error.message), "err");
     writeLog("ERROR [浏览器任务] {0}", logError(error));
     toast(error.message, "err");
