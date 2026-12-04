@@ -78,6 +78,7 @@
       </div>
       <button class="btn primary" id="search-btn">检索</button>
     </div>
+    <a class="jump-results" id="jump-results" href="#current-query" hidden>查看结果</a>
     <div class="source-strip">
       <div class="source-picker" id="source-picker" role="group" aria-label="检索来源">
       <details class="preset-menu" id="preset-menu">
@@ -186,7 +187,7 @@
   <section aria-labelledby="current-query" class="search-results" id="search-results-section">
     <header class="results-top">
       <div class="results-title">
-        <h2 id="current-query">搜索结果</h2>
+        <h2 id="current-query" tabindex="-1">搜索结果</h2>
         <p class="search-status" id="search-status" role="status"></p>
         <p class="hint filter-count" id="filter-count" role="status"></p>
       </div>
@@ -208,6 +209,7 @@
       </div>
     </header>
     <p class="filter-summary" id="filter-summary"></p>
+    <p class="result-source-status" id="result-source-status" role="status" hidden></p>
     <div class="results-filterbar" id="result-filters">
       <input type="search" id="quick-filter" placeholder="筛选标题、作者、期刊或摘要"
              autocomplete="off" aria-label="筛选当前结果">
@@ -225,6 +227,11 @@
       </div>
     </div>
     <div class="results" id="results"></div>
+    <div id="result-empty" class="result-empty" hidden>
+      <h3 id="result-empty-title"></h3>
+      <p id="result-empty-detail"></p>
+      <button class="btn subtle small" id="result-empty-action" type="button"></button>
+    </div>
   </section>
 </main>
 

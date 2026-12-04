@@ -5,8 +5,14 @@
 from __future__ import annotations
 
 import argparse
+import sys
+import tempfile
+import threading
+from contextlib import contextmanager
+from pathlib import Path
 
 from selenium import webdriver
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.edge.options import Options
@@ -254,9 +260,140 @@ def _wait_for(driver, selector: str, timeout: float = 15.0) -> None:
         lambda d: d.find_elements(By.CSS_SELECTOR, selector))
 
 
+@contextmanager
+def fixture_server():
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(root))
+    from web import server
+
+    release_page = threading.Event()
+    first = {"title": "Employment survey", "language": "en", "site": "crossref",
+             "doi": "10.1234/survey", "relevance": 20}
+    newer = {"title": "Employment survey replication", "language": "en", "site": "openalex",
+             "doi": "10.1234/replication", "relevance": 90}
+
+    class Handler(server.Handler):
+        def _topic_search(self, body):
+            query = body.get("topic")
+            source = body["sources"][0]
+            if query == "就业研究":
+                return self._json({"rows": [{**first, "title": "就业研究", "language": "zh"}]})
+            if query == "empty fixture":
+                return self._json({"rows": []})
+            if query == "unavailable fixture":
+                return self._json({"rows": [], "source_errors": {source: "Fixture timeout"}})
+            if query == "10.1234/missing":
+                return self._json({"rows": [], "source_errors": {source: "Fixture timeout"}})
+            if source == "openalex":
+                release_page.wait(timeout=15)
+                return self._json({"rows": [newer], "source_errors": {source: "Fixture timeout"}})
+            return self._json({"rows": [first]})
+
+        def _start_run(self):
+            query = self._body()["keywords"][0]
+            status, site_state = {
+                "浏览器零命中": ("done", "empty"),
+                "浏览器访问失败": ("done", "blocked"),
+                "浏览器中途退出": ("failed", "working"),
+                "浏览器结果丢失": ("done", "empty"),
+            }[query]
+            output = server.DEFAULT_RUNS_DIR / query
+            if query == "浏览器结果丢失":
+                output = output.parent.parent / query
+            job = server.Job(id=query, kind="run", argv=[], output=output, status=status,
+                             sites={"cnki": {"state": site_state, "candidates": 0}})
+            return self._json({"job": job.public()})
+
+    with tempfile.TemporaryDirectory() as directory:
+        server.DEFAULT_RUNS_DIR = Path(directory) / "runs"
+        with server._Server(("127.0.0.1", 0), Handler) as http:
+            threading.Thread(target=http.serve_forever, daemon=True).start()
+            try:
+                yield http.server_port, release_page
+            finally:
+                release_page.set()
+                http.shutdown()
+
+
+def check_search_workflow(driver, port, release_page):
+    driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", {
+        "width": 400, "height": 850, "deviceScaleFactor": 1, "mobile": False,
+    })
+    driver.get(f"http://127.0.0.1:{port}/")
+    choose_display_option(driver, "ui-language", "en")
+    wait = WebDriverWait(driver, 8)
+
+    def find(selector):
+        return driver.find_element(By.CSS_SELECTOR, selector)
+
+    def search(query, sources, sites=()):
+        wait.until(lambda _: find("#search-btn").is_enabled())
+        driver.execute_script("""
+          for (const box of document.querySelectorAll('#source-picker input[data-source]')) {
+            box.checked = arguments[0].includes(box.dataset.source);
+          }
+          for (const box of document.querySelectorAll('#browser-sources input[data-site]')) {
+            box.checked = arguments[1].includes(box.dataset.site);
+          }
+        """, sources, sites)
+        topic = find("#topic")
+        topic.clear()
+        topic.send_keys(query)
+        find("#search-btn").click()
+
+    search("就业研究", ["crossref"])
+    wait.until(lambda _: find("#result-empty-action").text == "Show all languages")
+    find("#jump-results").click()
+    check("窄屏查看结果跳转并聚焦结果标题", driver.switch_to.active_element == find("#current-query"))
+    find("#result-empty-action").click()
+    check("一键显示被语言筛选隐藏的论文", find(".result-paper-title").text == "就业研究")
+
+    search("empty fixture", ["crossref"])
+    wait.until(lambda _: find("#result-empty-title").text == "No papers found")
+    find("#result-empty-action").click()
+    check("正常零命中提供修改检索词入口", driver.switch_to.active_element == find("#topic"))
+    search("unavailable fixture", ["crossref"])
+    wait.until(lambda _: find("#result-empty-title").text == "Search incomplete")
+    check("来源失败与零命中区分", "Crossref did not finish" in find("#result-source-status").text)
+
+    search("10.1234/missing", ["crossref"])
+    wait.until(lambda _: find("#result-empty-title").text == "Search incomplete")
+    check("DOI 来源失败不显示编号未命中", "No match" not in find("#search-status").text)
+
+    search("浏览器零命中", [], ["cnki"])
+    wait.until(lambda _: find("#result-empty-title").text == "No papers found")
+    check("浏览器检索零命中", not find("#result-source-status").is_displayed())
+    for topic in ("浏览器访问失败", "浏览器中途退出", "浏览器结果丢失"):
+        search(topic, [], ["cnki"])
+        wait.until(lambda _: find("#result-empty-title").text == "Search incomplete")
+        check(topic + "显示检索未完成", "did not finish" in find("#result-source-status").text)
+
+    search("employment survey", ["crossref", "openalex"])
+    wait.until(lambda _: find(".result-paper-title").text == "Employment survey")
+    save = find(".action-save")
+    ActionChains(driver).move_to_element(save).click_and_hold().perform()
+    release_page.set()
+    wait.until(lambda _: find("#search-btn").is_enabled())
+    check("鼠标按住收藏时保持当前结果和按钮", find(".action-save") == save)
+    ActionChains(driver).release().perform()
+    wait.until(lambda _: len(driver.find_elements(By.CSS_SELECTOR, ".result-entry")) == 2)
+    wait.until(lambda _: driver.switch_to.active_element.get_dom_attribute("aria-pressed") == "true")
+    check("后续结果抵达后焦点和收藏状态仍对应原论文", driver.execute_script("""
+      return document.activeElement.closest('.result-entry')
+        .querySelector('.result-paper-title').textContent === 'Employment survey';
+    """))
+    check("部分来源失败时保留现有论文", "OpenAlex returned partial results" in find("#result-source-status").text)
+
+    choose_display_option(driver, "ui-language", "zh-CN")
+    search("unavailable fixture", ["crossref"])
+    wait.until(lambda _: find("#result-empty-title").text == "检索未完成")
+    check("中文界面显示对应的来源失败提示", "Crossref 未完成" in find("#result-source-status").text)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="界面行为探针")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--fixture", action="store_true", help="在独立本地夹具上测试界面和检索交互")
     args = parser.parse_args(argv)
 
     options = Options()
@@ -268,7 +405,12 @@ def main(argv: list[str] | None = None) -> int:
     console: list = []
     try:
         driver.set_window_size(1500, 950)
-        run(driver, args.port)
+        if args.fixture:
+            with fixture_server() as (port, release_page):
+                run(driver, port)
+                check_search_workflow(driver, port, release_page)
+        else:
+            run(driver, args.port)
         console = [entry for entry in driver.get_log("browser")
                    if entry.get("level") == "SEVERE"]
     finally:

@@ -8,6 +8,7 @@ import { t } from "./i18n.js";
 
 import { $, clear, el } from "./dom.js";
 import { state } from "./store.js";
+import { deferResultUpdate } from "./ui.js";
 
 const INTERNATIONAL_SOURCES = new Set([
   "arxiv", "pubmed", "europepmc", "openreview", "semantic-scholar", "hal", "zenodo",
@@ -131,6 +132,7 @@ export function addNotice(text, kind = "warn") {
 }
 
 export function renderNotices() {
+  if (deferResultUpdate(renderNotices)) return;
   const host = $("notice-bar");
   if (!host) return;
   clear(host);

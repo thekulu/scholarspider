@@ -74,6 +74,8 @@ jobs:
           SPIDER_BROWSER_TESTS: "1"
         run: |
           python -m pytest tests -q -p no:cacheprovider
+      - name: 验证网页界面与检索交互
+        run: python probes/probe_ui.py --fixture
 
   container:
     name: 容器里跑完整套件（Linux + Edge + node）

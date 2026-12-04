@@ -7,6 +7,7 @@ export const state = {
   browserJobRunning: false,
   browserJobPending: false,
   apiSearchRunning: false,
+  mergeMode: false,
   source: null,
   timer: null,
   resultsDir: null,
@@ -16,6 +17,10 @@ export const state = {
   searchMeta: null,
   theme: "dark",
 };
+
+export function searchRunning() {
+  return state.apiSearchRunning || state.browserJobRunning || state.browserJobPending || state.mergeMode;
+}
 
 const THEME_KEY = "scholarspider.theme";
 

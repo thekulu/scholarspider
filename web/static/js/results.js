@@ -6,10 +6,10 @@ import { $, $$, clear, el, setDisabled, setText } from "./dom.js";
 import { html, render } from "./html.js";
 import { latest, post } from "./api.js";
 import { yearOf } from "./format.js";
-import { state } from "./store.js";
-import { toast } from "./ui.js";
+import { searchRunning, state } from "./store.js";
+import { deferResultUpdate, flushResultUpdates, holdResultUpdates, toast } from "./ui.js";
 import {
-  isSaved, toggleSaved,
+  isSaved, rowKey, toggleSaved,
 } from "./library.js";
 
 const resultRequests = latest();
@@ -58,12 +58,16 @@ export function refreshSearchResults(search) {
       if (batches.length > 1) search.timing.merges += 1;
       if (search.resultsDirty) continue;
       state.results = { rows: rows.map((row, index) => ({ ...row, topic_rank: index })) };
+      search.resultMergeFailed = false;
       const renderStart = performance.now();
-      renderResults();
+      renderResults({ live: true });
       search.timing.renderMs += performance.now() - renderStart;
       search.timing.renders += 1;
     }
-  })().finally(() => { search.rendering = null; });
+  })().catch(error => {
+    search.resultMergeFailed = true;
+    throw error;
+  }).finally(() => { search.rendering = null; });
   return search.rendering;
 }
 
@@ -87,9 +91,8 @@ export function resetResults(years = ["", ""]) {
   renderResults();
 }
 
-export function visibleRows() {
+export function visibleRows({ language = $("result-language").value } = {}) {
   const term = normalise($("quick-filter").value);
-  const language = $("result-language").value;
   const onlyPdf = $("only-oa").checked;
   const [from, to] = searchYears().map(Number);
   const rows = (state.results?.rows || []).filter((row) => {
@@ -118,12 +121,21 @@ export function visibleRows() {
 }
 
 export function updateExportRecordButton() {
-  setDisabled($("export-record"), !state.searchMeta || !state.results || state.mergeMode
-    || state.apiSearchRunning || state.browserJobRunning || state.browserJobPending);
+  setDisabled($("export-record"), !state.searchMeta || !state.results || searchRunning());
 }
 
-export function renderResults() {
+let heldPointer = null;
+const pendingSaves = new Set();
+const resultControls = [".result-paper-title", ".action-save", ".action-pdf, .action-original"];
+const renderLiveResults = () => renderResults({ live: true });
+
+export function renderResults({ live = false } = {}) {
+  if (live && deferResultUpdate(renderLiveResults)) return;
   const host = $("results");
+  const focused = document.activeElement;
+  const entry = host.contains(focused) ? focused.closest(".result-entry") : null;
+  const control = entry && resultControls.find(selector => focused.matches(selector));
+  const top = control ? focused.getBoundingClientRect().top : null;
   clear(host);
   const data = state.results;
   const allRows = data?.rows || [];
@@ -136,17 +148,87 @@ export function renderResults() {
   updateExportRecordButton();
   const count = $("filter-count");
   setText(count, "");
+  const { rows } = visibleRows();
+  renderSearchOutcome(rows.length);
   if (!data) return;
 
-  const { rows } = visibleRows();
   setDisabled($("export-btn"), !rows.length);
   if (rows.length !== allRows.length) {
     setText(count, t("显示 {0} / {1} 篇论文", rows.length, allRows.length));
   }
-  if (!rows.length && allRows.length) {
-    render(host, emptyState(t("没有符合筛选的条目"), t("换个筛选条件，或者清空筛选框。")));
+  if (live && control) {
+    const index = rows.findIndex(row => resultKey(row) === entry.dataset.paperKey);
+    if (index >= 0) resultPage = Math.floor(index / PAGE_SIZE);
   }
   if (rows.length) host.append(rowsGroup(rows));
+  if (control) {
+    const match = [...host.querySelectorAll(".result-entry")]
+      .find(row => row.dataset.paperKey === entry.dataset.paperKey);
+    const target = match?.querySelector(control) || match?.querySelector(resultControls[0]);
+    if (target) {
+      target.focus({ preventScroll: true });
+      if (live) window.scrollBy(0, target.getBoundingClientRect().top - top);
+    }
+  }
+}
+
+let searchProgress = "";
+
+function renderSearchProgress() {
+  setText($("search-status"), searchProgress);
+}
+
+export function setSearchProgress(text) {
+  searchProgress = text;
+  if (!deferResultUpdate(renderSearchProgress)) renderSearchProgress();
+}
+
+export function renderSearchOutcome(shown) {
+  if (deferResultUpdate(renderSearchOutcome)) return;
+  const search = state.searchMeta;
+  const sources = Object.entries(search?.sourceStatus || {});
+  const issues = sources.flatMap(([source, status]) => {
+    if (status === "partial") return [t("{0} 仅返回部分结果", siteLabel(source))];
+    if (["failed", "blocked", "stopped"].includes(status)) return [t("{0} 未完成", siteLabel(source))];
+    return [];
+  });
+  if (search?.resultMergeFailed) issues.push(t("部分论文未能加入结果。"));
+  const sourceStatus = $("result-source-status");
+  const sourceText = issues.join(" · ");
+  if (sourceStatus.textContent !== sourceText) setText(sourceStatus, sourceText);
+  sourceStatus.hidden = !sourceText;
+
+  const empty = $("result-empty");
+  const rowCount = state.results?.rows?.length || 0;
+  const running = searchRunning();
+  if (shown === undefined) shown = rowCount ? visibleRows().rows.length : 0;
+  $("jump-results").hidden = !search || !(rowCount || (!running && (state.results || issues.length)));
+  empty.hidden = !search || Boolean(shown) || (!rowCount && (running || (!state.results && !issues.length)));
+  if (empty.hidden) return;
+
+  const language = $("result-language").value;
+  const languageOnly = rowCount && language && visibleRows({ language: "" }).rows.length;
+  const action = $("result-empty-action");
+  let title = t("没有找到论文");
+  let detail = t("试试缩短检索词、换个同义词，或选择更多来源。");
+  let label = t("修改检索词");
+  let operation = "query";
+  if (rowCount) {
+    title = t("没有符合筛选的条目");
+    detail = languageOnly ? t("这批结果包含其他语言的论文。") : t("可以调整语言、年份、关键词或 PDF 筛选。");
+    label = languageOnly ? t("显示全部语言") : t("调整筛选");
+    operation = languageOnly ? "language" : "filters";
+  } else if (issues.length) {
+    title = !search.resultMergeFailed && sources.some(([, status]) => status === "complete")
+      ? t("已完成的来源没有命中") : t("检索未完成");
+    detail = t("稍后重试，或选择其他来源。");
+  } else if (search.exactDoi) {
+    detail = t("未找到这个 DOI，请核对编号。");
+  }
+  setText($("result-empty-title"), title);
+  setText($("result-empty-detail"), detail);
+  setText(action, label);
+  action.dataset.operation = operation;
 }
 
 function renderFilterSummary() {
@@ -175,14 +257,6 @@ export function focusResultFilter() {
   input.select();
 }
 
-function emptyState(title, text) {
-  return html`<div class="empty-state short">
-    <div class="empty-glyph">◌</div>
-    <h2>${title}</h2>
-    <p>${text}</p>
-  </div>`;
-}
-
 const PAGE_SIZE = 100;
 let resultPage = 0;
 
@@ -194,6 +268,11 @@ function paperUrl(value) {
   } catch {
     return "";
   }
+}
+
+function resultKey(row) {
+  const key = rowKey(row);
+  return row.doi ? key : JSON.stringify([key, row.url || "", yearOf(row.date), authorList(row)]);
 }
 
 function doiUrl(doi) {
@@ -379,6 +458,8 @@ function rowsGroup(rows) {
 
   $$(".result-entry", list).forEach((entry, index) => {
     const row = shown[index];
+    const key = rowKey(row);
+    entry.dataset.paperKey = resultKey(row);
     const actions = entry.querySelector(".result-paper-actions");
     entry.querySelector(".result-paper-title").addEventListener("click", () => openPaperDetail(row));
     const pdf = paperUrl(row.pdf_url);
@@ -395,17 +476,18 @@ function rowsGroup(rows) {
       class: "btn subtle small action-save",
       text: isSaved(row) ? t("已收藏") : t("收藏"),
       "aria-pressed": String(isSaved(row)),
-      onclick: async (event) => {
-        const button = event.currentTarget;
-        button.disabled = true;
+      "aria-disabled": String(pendingSaves.has(key)),
+      onclick: async () => {
+        if (pendingSaves.has(key)) return;
+        pendingSaves.add(key);
+        const button = actions.querySelector(".action-save");
+        button.setAttribute("aria-disabled", "true");
         const saved = await toggleSaved(row);
-        button.disabled = false;
+        pendingSaves.delete(key);
+        renderResults({ live: true });
         if (saved === null) {
           toast(t("收藏写入失败，请检查本机数据目录"), "err");
-          return;
         }
-        button.textContent = saved ? t("已收藏") : t("收藏");
-        button.setAttribute("aria-pressed", String(saved));
       },
     }));
   });
@@ -511,6 +593,44 @@ function exportSearchRecord() {
 
 export function wireResults(onYearChange) {
   fillYearOptions();
+  $("results").addEventListener("pointerdown", (event) => {
+    const control = event.target.closest(".result-entry button, .result-entry a");
+    if (!event.isPrimary || event.button !== 0 || !control) return;
+    heldPointer = event.pointerId;
+    holdResultUpdates();
+  });
+  const finishPointer = () => {
+    heldPointer = null;
+    flushResultUpdates();
+  };
+  const release = (event) => {
+    if (event.pointerId !== heldPointer) return;
+    setTimeout(() => {
+      if (event.pointerId === heldPointer) finishPointer();
+    }, 0);
+  };
+  window.addEventListener("pointerup", release);
+  window.addEventListener("pointercancel", release);
+  window.addEventListener("blur", finishPointer);
+  $("jump-results").addEventListener("click", (event) => {
+    event.preventDefault();
+    const heading = $("current-query");
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "start" });
+  });
+  $("result-empty-action").addEventListener("click", (event) => {
+    const operation = event.currentTarget.dataset.operation;
+    if (operation === "language") {
+      $("result-language").value = "";
+      $("result-language").dispatchEvent(new Event("change"));
+      $("current-query").focus({ preventScroll: true });
+    } else if (operation === "filters") {
+      focusResultFilter();
+    } else {
+      $("topic").focus();
+      $("topic").select();
+    }
+  });
   $("result-sort").addEventListener("change", (event) => {
     resultSort = event.currentTarget.value;
     resultPage = 0;

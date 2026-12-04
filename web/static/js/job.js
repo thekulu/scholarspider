@@ -10,10 +10,12 @@ import { locale, t } from "./i18n.js";
 import { $, $$, setDisabled, setHidden, setText } from "./dom.js";
 import { api } from "./api.js";
 import { fmtTime } from "./format.js";
-import { state } from "./store.js";
+import { searchRunning, state } from "./store.js";
 import { appendLines, logError, logText, writeLog } from "./log.js";
 import { toast } from "./ui.js";
-import { loadResults, refreshSearchResults, updateExportRecordButton } from "./results.js";
+import {
+  loadResults, refreshSearchResults, renderSearchOutcome, setSearchProgress, updateExportRecordButton,
+} from "./results.js";
 import { addNotice, formatFailure } from "./notices.js";
 
 export const STATE_TEXT = {
@@ -29,9 +31,10 @@ export const STATE_TEXT = {
 
 export function updateSearchButton() {
   const button = $("search-btn");
-  const running = state.apiSearchRunning || state.browserJobRunning || state.browserJobPending;
+  const running = searchRunning();
   setDisabled(button, running);
   updateExportRecordButton();
+  renderSearchOutcome();
   for (const example of $$("[data-help-example], [data-history-query]")) setDisabled(example, running);
   setText(button, running ? t("检索中…") : t("检索"));
 }
@@ -42,7 +45,7 @@ export function setRunning(running, job) {
   setHidden($("elapsed-pill"), !running);
   if (running) setHidden($("search-results-section"), false);
   if (!state.apiSearchRunning && $("search-status")) {
-    setText($("search-status"), running ? t("正在搜索…") : "");
+    setSearchProgress(running ? t("正在搜索…") : "");
   }
 
   clearInterval(state.timer);
@@ -210,31 +213,51 @@ async function finish(status) {
     const titles = { stopped: t("已停止"), failed: t("任务失败") };
     addNotice(t("浏览器任务：{0}", titles[status] || status), "err");
     toast(titles[status] || t("任务结束：{0}", status), status === "failed" ? "err" : "");
-    if ($("search-status")) setText($("search-status"), titles[status] || t("任务结束"));
+    setSearchProgress(titles[status] || t("任务结束"));
   }
   if (state.mergeMode) {
+    let readingResults = true;
     try {
       const data = await api(`/api/results${state.resultsDir ? `?dir=${encodeURIComponent(state.resultsDir)}` : ""}`);
       if (!browser || state.jobId !== jobId || state.searchMeta?.browser !== browser) return;
+      if (data.error) throw new Error(data.error);
       browser.rows = data.rows || [];
+      readingResults = false;
       const search = state.searchMeta;
       for (const site of search.browserSites) {
-        search.sourceCounts[site] = browser.rows.filter(row => row.site === site).length;
-        search.sourceStatus[site] ??= status === "done" ? "complete" : "failed";
+        const count = browser.rows.filter(row => row.site === site).length;
+        search.sourceCounts[site] = count;
+        const sourceStatus = search.sourceStatus[site];
+        if (["done", "empty"].includes(sourceStatus)) {
+          search.sourceStatus[site] = "complete";
+        } else if (status !== "done" && sourceStatus !== "complete") {
+          search.sourceStatus[site] = count ? "partial" : "failed";
+        } else {
+          search.sourceStatus[site] ??= "complete";
+        }
       }
       await refreshSearchResults(state.searchMeta);
       if (state.searchMeta?.browser !== browser || state.jobId !== jobId) return;
       if (status === "done" && !state.apiSearchRunning) {
         const rows = state.results?.rows || [];
         const pdfs = rows.filter((row) => row.pdf_url).length;
-        setText($("search-status"), t("找到 {0} 条论文 · {1} 条有 PDF", rows.length, pdfs));
+        setSearchProgress(rows.length ? t("找到 {0} 条论文 · {1} 条有 PDF", rows.length, pdfs) : "");
       }
     } catch (error) {
+      if (state.searchMeta?.browser !== browser || state.jobId !== jobId) return;
+      if (readingResults) {
+        const search = state.searchMeta;
+        for (const site of search.browserSites) {
+          search.sourceStatus[site] = "failed";
+          search.sourceErrors[site] = error.message;
+        }
+      }
       toast(t("浏览器站点结果读取失败：{0}", error.message), "err");
+      writeLog("ERROR [浏览器任务] {0}", logError(error));
     } finally {
       if (state.searchMeta?.browser === browser && state.jobId === jobId) {
         state.mergeMode = false;
-        updateExportRecordButton();
+        updateSearchButton();
       }
     }
   } else {

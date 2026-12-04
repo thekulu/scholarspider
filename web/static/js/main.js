@@ -9,7 +9,7 @@ import { bindPageLanguage, locale, setLanguage, t } from "./i18n.js";
 import { $, $$, clear, el } from "./dom.js";
 import { html, render } from "./html.js";
 import { api, post } from "./api.js";
-import { applyTheme, preferredTheme, state } from "./store.js";
+import { applyTheme, preferredTheme, searchRunning, state } from "./store.js";
 import { toast, isDialogOpen } from "./ui.js";
 import { wireLog, clearLog, logError, renderSearchLog, writeLog } from "./log.js";
 import {
@@ -19,6 +19,8 @@ import {
 import {
   wireResults, resetResults, refreshSearchResults, openPaperDetail, renderResults,
   defaultResultLanguage, searchYears, flushSearchResults, downloadText, exportRis, focusResultFilter,
+  renderSearchOutcome,
+  setSearchProgress,
 } from "./results.js";
 import { addNotice, clearNotices, formatFailure, renderNotices } from "./notices.js";
 import {
@@ -211,9 +213,9 @@ const SOURCE_SEARCH_TIMEOUT = 40000;
 async function runApiSourcesLive(search) {
   const { query: topic, sources, years } = search;
   const [year_from, year_to] = years;
-  const exactDoi = isDoiQuery(topic);
+  const exactDoi = search.exactDoi;
   const setStatus = (message) => {
-    $("search-status").textContent = exactDoi ? t("按 DOI 精确查找 · {0}", message) : message;
+    setSearchProgress(exactDoi && message ? t("按 DOI 精确查找 · {0}", message) : message);
   };
   const controller = new AbortController();
   const searchId = crypto.randomUUID().replaceAll("-", "");
@@ -238,6 +240,7 @@ async function runApiSourcesLive(search) {
   function reportSource(source, status, detail, logDetail) {
     search.sourceStatus[source] = status;
     search.sourceErrors[source] = detail;
+    renderSearchOutcome();
     const partial = status === "partial";
     addNotice(formatFailure(source, detail), partial ? "warn" : "err");
     if (partial) writeLog("WARNING [{0}] 仅返回部分结果。{1}", source, logDetail);
@@ -298,24 +301,14 @@ async function runApiSourcesLive(search) {
       writeLog("WARNING [ScholarSpider] {0}", logError(renderError));
     }
 
-    const entries = Object.entries(search.sourceStatus);
-    const failed = entries.filter(([, status]) => status === "failed").map(([source]) => source);
-    const partial = entries.filter(([, status]) => status === "partial").length;
-    const netHint = (failed.length ? t(" · {0} 个来源查询失败", failed.length) : "")
-      + (partial ? t(" · {0} 个来源仅返回部分结果", partial) : "");
     const rows = state.results?.rows || [];
     const found = rows.length;
     if (found) {
-      setStatus(t("找到 {0} 条论文 · {1} 条有 PDF", found, rows.filter(row => row.pdf_url).length) + netHint);
+      setStatus(t("找到 {0} 条论文 · {1} 条有 PDF", found, rows.filter(row => row.pdf_url).length));
     } else if (state.browserJobRunning || state.browserJobPending) {
-      setStatus(t("浏览器来源检索中…") + netHint);
-    } else if (failed.length) {
-      setStatus(t("{0} 查询失败", failed.join("、")));
-    } else if (exactDoi) {
-      setStatus(t("未找到这个 DOI，请核对编号。"));
+      setStatus(t("浏览器来源检索中…"));
     } else {
-      setStatus(t("没有找到；换个关键词试试"));
-      addNotice(t("没有检索到结果：可换关键词/同义词，或扩大来源"), "info");
+      setStatus("");
     }
     writeLog("INFO 完成：{0} 条清单（未下载 PDF）", found);
   } finally {
@@ -329,7 +322,7 @@ async function runApiSourcesLive(search) {
 
 function makeSearch(query, sources, years, browserSites, browser = { rows: [] }) {
   return {
-    query, sources, years, browserSites, browser, startedAt: new Date().toISOString(),
+    query, sources, years, browserSites, browser, exactDoi: isDoiQuery(query), startedAt: new Date().toISOString(),
     sourceCounts: Object.fromEntries(sources.map(source => [source, 0])),
     sourceStatus: {},
     sourceErrors: {},
@@ -376,7 +369,7 @@ function saveSearchHistory(search) {
 }
 
 function submitQuick(saved) {
-  if (state.apiSearchRunning || state.browserJobRunning || state.browserJobPending) return;
+  if (searchRunning()) return;
 
   const input = $("topic");
   const topic = input.value.trim();
@@ -406,6 +399,7 @@ function submitQuick(saved) {
   clearLog();
   clearNotices();
   saveSearchHistory(search);
+  setSearchProgress("");
   if ($("current-query")) $("current-query").textContent = topic;
   const skipped = selectedSources.filter((name) => !sources.includes(name));
   const ignoredSites = selectedBrowser.filter((name) => !browserSites.includes(name));
@@ -921,13 +915,16 @@ function wireClosePage() {
       host.postMessage(usesPageDialog ? "request-close" : "close");
     });
     restore.addEventListener("click", () => host.postMessage("restore-close-reminder"));
-    dialog.addEventListener("close", () => {
-      if (dialog.returnValue !== "close") {
+    // Send the native command during submission so a background window
+    // does not have to wait for the dialog's queued close event.
+    dialog.querySelector("form").addEventListener("submit", (event) => {
+      if (event.submitter?.value !== "close") {
         host.postMessage("cancel-close");
       } else {
         host.postMessage(skipOption.checked ? "confirm-close-and-skip" : "confirm-close");
       }
     });
+    dialog.addEventListener("cancel", () => host.postMessage("cancel-close"));
     host.addEventListener("message", ({ data }) => {
       if (data === "show-close-dialog") showReminder();
       if (data === "close-reminder-skipped") restore.hidden = false;
