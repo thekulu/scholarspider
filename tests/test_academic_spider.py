@@ -583,13 +583,12 @@ class AcademicSpiderTests(unittest.TestCase):
                      "Cloudflare Ray ID: a401d51c0a5604df")
         self.assertTrue(spider.browser_page_error(driver))
 
-    @unittest.skipIf(False, "")  # selenium 现为必备依赖，Mock 测试不再跳过
     def test_a_debug_dump_is_written_under_its_own_directory(self):
         # The CNKI failure snapshots used to be written to the bare filename,
         # which put them in the current directory -- the workspace root.  Every
         # failing run scattered cnki_debug_*.html and cnki_debug_*.txt there.
         with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "debug"
+            target = Path(tmp) / "out" / "debug"
             with patched("_DEBUG_DIR", target):
                 spider.debug_dump("cnki_debug_source.html", "<html>")
             self.assertEqual(

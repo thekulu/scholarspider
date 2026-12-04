@@ -300,7 +300,7 @@ _CLAIMED_TITLES: set[str] = set()
 # at, but those files used to be written into the current directory -- which is
 # the workspace root -- so every failure scattered `cnki_debug_*.html` and
 # `cnki_debug_*.txt` over the top level.  One directory keeps them together.
-_DEBUG_DIR = Path("debug")
+_DEBUG_DIR = Path("out") / "debug"
 
 
 _ERROR_PAGE_MAX_CHARS = 2000
@@ -508,9 +508,9 @@ def already_downloaded(output: Path, title: str) -> Path | None:
 
 
 def debug_dump(name: str, text: str) -> None:
-    """Save a diagnostic dump under ``debug/``; never fail the caller."""
+    """Save a diagnostic dump under ``out/debug/``."""
     try:
-        _DEBUG_DIR.mkdir(exist_ok=True)
+        _DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         (_DEBUG_DIR / name).write_text(text, encoding="utf-8")
     except Exception:
         pass

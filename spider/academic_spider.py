@@ -2042,7 +2042,7 @@ def _check_session_site_credentials(site: str, profile: str | None,
     signs in successfully and still lands back on the login page, which is why
     this reports the page rather than guessing at the account's entitlements.
     """
-    output = Path("debug")
+    output = runtime._DEBUG_DIR
     driver = None
     try:
         driver = make_driver(output, headless=False, attach=attach, profile=profile)
@@ -2282,7 +2282,7 @@ def main(argv=None):
     parser.add_argument("--probe-sites", action="store_true",
                         help=console_text("只加载每个站点并统计它提供了哪些控件（搜索/排序/筛选），不抓取"))
     parser.add_argument("--config", metavar="FILE", default="",
-                        help=console_text("从 TOML 文件读默认参数（命令行仍然优先）；见 configs/spider.example.toml"))
+                        help=console_text("从 TOML 文件读取默认值。命令行参数优先。见 docs/spider.example.toml"))
     parser.add_argument("--browser-only", action="store_true",
                         help=console_text("禁用 arXiv/PubMed/Semantic Scholar API，强制使用浏览器"))
     parser.add_argument("--no-pdf", action="store_true")

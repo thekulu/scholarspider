@@ -129,7 +129,7 @@ Once installed, you can also run `scholarspider search "Attention Is All You Nee
 
 如需批量检索配置，可复制示例为 `spider.toml`，运行时加 `--config spider.toml`。
 
-For batch search defaults, copy the example to `spider.toml` and pass `--config spider.toml`. [配置示例 · Example configuration](configs/spider.example.toml)
+For batch search defaults, copy the example to `spider.toml` and pass `--config spider.toml`. [配置示例 · Example configuration](docs/spider.example.toml)
 
 ```powershell
 py -3 -m pip install ".[dev]"

@@ -55,6 +55,7 @@ web = ["static/*", "static/js/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+cache_dir = "out/tests/.pytest_cache"
 # The browser-backed cases are gated on SPIDER_BROWSER_TESTS instead of a
 # marker: they need a real Edge, and skipping them must be the default so a
 # plain `pytest` is fast.  run-tests.ps1 -WithBrowser sets the variable.
@@ -65,6 +66,7 @@ data_file = "out/tests/.coverage"
 
 [tool.ruff]
 line-length = 100
+cache-dir = "out/tests/.ruff_cache"
 # The measured environment is Python 3.13; a lower floor made ruff flag valid
 # 3.12 f-string syntax in probes/ as a syntax error.
 target-version = "py313"
@@ -91,6 +93,7 @@ ignore = [
 "probes/*" = ["E402", "S101", "BLE001"]
 
 [tool.mypy]
+cache_dir = "out/tests/.mypy_cache"
 # 与 ruff 的 target-version 和实测环境保持一致。这里曾经写 "3.11"，
 # 而 ruff 写 py313、跑的也是 3.13——三个说法里至少有一个是旧的。
 python_version = "3.13"

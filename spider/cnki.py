@@ -195,7 +195,7 @@ def apply_cnki_ranking(driver, sort: bool = True) -> bool:
         try:
             debug_dump("cnki_debug_source.html", driver.page_source)
             debug_dump("cnki_debug_url.txt", driver.current_url)
-            LOG.error("已保存 CNKI 失败页面 DOM: debug/cnki_debug_source.html")
+            LOG.error("已保存 CNKI 失败页面 DOM: out/debug/cnki_debug_source.html")
         except Exception:
             pass
         LOG.error("来源类别未确认全选，禁止开始下载: %s", confirmed)
