@@ -23,6 +23,25 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"  FAIL {name}" + (f" — {detail}" if detail else ""))
 
 
+def check_source_layout(driver) -> None:
+    for width in (1474, 1180, 1024):
+        driver.set_window_size(width, 950)
+        sizes = driver.execute_script("""
+          const menu = document.getElementById("preset-menu");
+          const buttons = [...menu.querySelectorAll("[data-preset]")];
+          return buttons.map(button => {
+            button.click();
+            return [
+              document.querySelector(".source-strip").offsetHeight,
+              document.querySelector(".results-top").getBoundingClientRect().top
+            ];
+          });
+        """)
+        check(f"{width}px 学科包切换时来源区高度及结果位置一致",
+              all(size == sizes[0] for size in sizes), str(sizes))
+    driver.set_window_size(1500, 950)
+
+
 def run(driver, port: int) -> None:
     driver.get(f"http://127.0.0.1:{port}/")
     _wait_for(driver, "#topic")
@@ -38,13 +57,36 @@ def run(driver, port: int) -> None:
     """
     check("英文界面只显示六个英文示例",
           driver.execute_script(example_languages, help_dialog) == ["en"] * 6)
+    previous = driver.find_element(By.ID, "help-prev")
+    next_page = driver.find_element(By.ID, "help-next")
+    page_number = driver.find_element(By.ID, "help-page-number")
+    jump = Select(driver.find_element(By.ID, "help-jump"))
+    check("打开帮助显示英文首页", not previous.is_enabled() and page_number.text == "Page 1 of 7")
+    next_page.click()
+    check("下一页只显示对应主题",
+          page_number.text == "Page 2 of 7"
+          and not driver.find_element(By.ID, "help-topic-1").is_displayed()
+          and driver.find_element(By.ID, "help-topic-2").text == "Choose search sources")
+    jump.select_by_value("6")
+    check("主题列表可跳到末页", not next_page.is_enabled() and page_number.text == "Page 7 of 7")
+    previous.click()
+    check("可以翻回上一页", page_number.text == "Page 6 of 7")
     driver.find_element(By.ID, "help-close").click()
-    settings = driver.find_element(By.CSS_SELECTOR, "#display-settings summary")
-    settings.click()
-    Select(driver.find_element(By.ID, "ui-language")).select_by_value("zh-CN")
+    language = driver.find_element(By.ID, "ui-language")
+    text_size = driver.find_element(By.ID, "ui-text-size")
+    check("语言和字号是顶栏上两个直接可用的控件",
+          language.is_displayed() and text_size.is_displayed()
+          and driver.find_element(By.CSS_SELECTOR, "label[for='ui-language']").text == "Language"
+          and driver.find_element(By.CSS_SELECTOR, "label[for='ui-text-size']").text == "Text size")
+    Select(language).select_by_value("zh-CN")
+    Select(text_size).select_by_value("extra-large")
+    driver.refresh()
     WebDriverWait(driver, 5).until(
         lambda d: d.find_element(By.TAG_NAME, "html").get_dom_attribute("lang") == "zh-CN")
-    settings.click()
+    check("刷新后记住语言和字号",
+          driver.find_element(By.ID, "ui-language").get_attribute("value") == "zh-CN"
+          and driver.find_element(By.TAG_NAME, "html").get_dom_attribute("data-text-size") == "extra-large")
+    Select(driver.find_element(By.ID, "ui-text-size")).select_by_value("standard")
 
     check("搜索框在第一屏",
           driver.find_element(By.ID, "topic").is_displayed())
@@ -133,18 +175,34 @@ def run(driver, port: int) -> None:
               "return localStorage.getItem('scholarspider.theme')") == theme)
     driver.find_element(By.ID, "theme-btn").click()
 
-    # ── 教程还在，但不占顶栏 ─────────────────────────────────────────
     help_btn = driver.find_element(By.ID, "help-btn")
     check("页面上有“怎么用？”", help_btn.is_displayed() and help_btn.is_enabled())
     help_btn.click()
     help_dialog = driver.find_element(By.ID, "help")
+    WebDriverWait(driver, 5).until(lambda d: d.find_element(By.ID, "help-page-number").is_displayed())
     check("教程以原生模态打开",
           driver.execute_script("return arguments[0].open === true", help_dialog))
     check("中文界面显示中英两组示例",
           driver.execute_script(example_languages, help_dialog) == ["en"] * 6 + ["zh-CN"] * 4)
+    number = driver.find_element(By.ID, "help-page-number").text
+    check("重新打开帮助回到首页并显示中文页码", number == "第 1 页，共 7 页", repr(number))
     body.send_keys(Keys.ESCAPE)
     WebDriverWait(driver, 5).until(lambda _: help_dialog.get_dom_attribute("open") is None)
     check("Esc 能关掉教程", help_dialog.get_dom_attribute("open") is None)
+    check_source_layout(driver)
+
+    driver.set_window_size(400, 700)
+    Select(driver.find_element(By.ID, "ui-text-size")).select_by_value("extra-large")
+    help_btn.click()
+    WebDriverWait(driver, 5).until(lambda d: d.find_element(By.ID, "help-next").is_displayed())
+    check("窄窗口和特大字号下仍可翻页",
+          driver.execute_script("""
+            const card = document.querySelector("#help .help-card").getBoundingClientRect();
+            const next = document.querySelector("#help-next").getBoundingClientRect();
+            return card.left >= 0 && card.right <= innerWidth
+                && next.right <= card.right && next.bottom <= innerHeight;
+          """))
+    driver.find_element(By.ID, "help-close").click()
 
 
 def _wait_for(driver, selector: str, timeout: float = 15.0) -> None:

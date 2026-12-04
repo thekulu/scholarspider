@@ -768,10 +768,33 @@ function wireLegal() {  const dialog = $("legal");
 
 function wireHelp() {
   const dialog = $("help");
+  const content = dialog.querySelector(".help-content");
+  const pages = $$(".help-page", content);
+  const jump = $("help-jump");
+  const previous = $("help-prev");
+  const next = $("help-next");
+  let current = 0;
+
+  function showPage(index, focus = false) {
+    pages[current].hidden = true;
+    current = index;
+    const page = pages[current];
+    page.hidden = false;
+    jump.value = String(current);
+    previous.disabled = current === 0;
+    next.disabled = current === pages.length - 1;
+    $("help-page-number").textContent = t("第 {0} 页，共 {1} 页", current + 1, pages.length);
+    content.scrollTop = 0;
+    if (focus) page.querySelector("h4").focus({ preventScroll: true });
+  }
+
   $("help-btn").addEventListener("click", () => {
+    showPage(0);
     if (!dialog.open) dialog.showModal();
-    dialog.querySelector(".help-card")?.scrollTo?.(0, 0);
   });
+  previous.addEventListener("click", () => showPage(current - 1, true));
+  next.addEventListener("click", () => showPage(current + 1, true));
+  jump.addEventListener("change", () => showPage(Number(jump.value), true));
   for (const example of $$("[data-help-example]", dialog)) {
     example.addEventListener("click", () => {
       const topic = $("topic");
@@ -788,7 +811,6 @@ function wireHelp() {
 }
 
 function wireDisplaySettings() {
-  const menu = $("display-settings");
   const language = $("ui-language");
   const textSize = $("ui-text-size");
   const showLanguage = bindPageLanguage(document);
@@ -838,14 +860,6 @@ function wireDisplaySettings() {
   textSize.addEventListener("change", () => {
     applySize(textSize.value);
     save(sizeKey, textSize.value);
-  });
-  document.addEventListener("pointerdown", (event) => {
-    if (!menu.contains(event.target)) menu.open = false;
-  });
-  menu.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !menu.open) return;
-    menu.open = false;
-    menu.querySelector("summary").focus();
   });
 }
 

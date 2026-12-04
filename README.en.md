@@ -10,7 +10,7 @@ Search terms go to the selected sources. Your library and search history live in
 
 On **64-bit Windows 10 or 11**, choose **Code → Download ZIP** on GitHub and extract the project. Open the extracted folder and double-click **ScholarSpider.exe**, the file with the spider icon. The launcher prepares its bundled Python environment on first use and opens the search page in a ScholarSpider window. Enter a research topic and select **Search**.
 
-The web app defaults to English. Open **Display settings** in the top bar to change the language or text size. Your choices are saved in the current browser or ScholarSpider window.
+The web app defaults to English. Use **Language** and **Text size** in the top bar. Your browser or ScholarSpider window remembers both settings. Open **Help** to page through the guide or jump to a topic.
 
 Use the window's **X** or **Close this page** in the footer to close the page. Select **Don't show again** and confirm to skip the reminder next time. You can restore it under **Help**. Closing the last ScholarSpider page stops the local service and any active search within a few seconds. Refreshing or closing one of several pages keeps the service running.
 
