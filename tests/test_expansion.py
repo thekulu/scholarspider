@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from patch_helpers import patched
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class FallbackOrderingTests(unittest.TestCase):

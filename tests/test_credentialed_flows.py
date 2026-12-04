@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fake_sites import S2_TITLE, SCOPUS_TITLE, SESSION_COOKIE, WOS_TITLE, FakeSites
 from patch_helpers import patched
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class SemanticScholarLegTests(unittest.TestCase):

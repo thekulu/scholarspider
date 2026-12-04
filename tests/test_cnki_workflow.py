@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from patch_helpers import patched
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class CnkiBrowserWorkflowTests(unittest.TestCase):

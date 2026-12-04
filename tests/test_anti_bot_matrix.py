@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_sites import WALL_KINDS, FakeSites
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 @unittest.skipUnless(os.environ.get("SPIDER_BROWSER_TESTS"),

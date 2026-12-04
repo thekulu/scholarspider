@@ -89,31 +89,15 @@ def open_page(url: str) -> None:
     """Open the user's default browser. No forced Edge app window."""
     webbrowser.open(url)
 
-# 「是不是一个 checkout」不能用「旁边有没有 academic_spider.py」判断——装好的
-# wheel 里它也在 site-packages 下（它是个顶层 py-module），于是两种布局看起来
-# 一样，`out/` 就落进了解释器的库目录。pyproject.toml 才是只有源码树才有的东西。
+# The source tree has a packaging manifest. Installed copies should keep their
+# output under the caller's directory instead of site-packages.
 CHECKOUT = (ROOT / "pyproject.toml").is_file()
 # 子进程的 cwd 与运行目录都以它为准：checkout 时是仓库根，装好后是用户当前目录。
 # 装好后还往 site-packages 里写论文是错的——那是解释器的地方，不是用户的。
 WORK_ROOT = ROOT if CHECKOUT else Path.cwd()
 
 
-def _spider_script() -> Path:
-    """Where `academic_spider.py` actually is.
-
-    In a checkout it sits next to this package.  In an installed wheel both are
-    top-level modules in site-packages, so the same expression resolves -- but
-    only if we look there; assuming a checkout layout is how a `pip install`
-    build ends up "working" while every crawl fails with a missing file.
-    """
-    checkout = ROOT / "academic_spider.py"
-    if checkout.is_file():
-        return checkout
-    import academic_spider  # noqa: F401 - imported for its __file__, not its names
-    return Path(academic_spider.__file__).resolve()
-
-
-SPIDER = _spider_script()
+CLI_MODULE = "spider.academic_spider"
 
 LOG = logging.getLogger("web")
 
@@ -1092,7 +1076,7 @@ def _zenodo_rows(topic: str) -> list[dict]:
 
 def _native_rows(source: str, query: str, years: tuple[str, str] = ("", "")) -> list[dict]:
     """Use the same arXiv and PubMed adapters as the CLI."""
-    from academic_spider import api_search
+    from spider.academic_spider import api_search
 
     rows = (api_search(source, query, 200, *years, quick=True) if source == "arxiv"
             else api_search(source, query, 1000, *years))
@@ -2608,7 +2592,7 @@ def _launch(kind: str, argv: list[str], output: Path, title: str) -> Job:
     job = Job(id=uuid.uuid4().hex[:12], kind=kind, argv=argv, output=output,
               title=title, owns_process_tree=True)
     output.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-X", "utf8", "-u", str(SPIDER), *argv]
+    cmd = [sys.executable, "-X", "utf8", "-u", "-m", CLI_MODULE, *argv]
     LOG.info("启动 %s: %s", kind, " ".join(cmd))
     try:
         process = subprocess.Popen(

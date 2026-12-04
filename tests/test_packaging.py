@@ -9,12 +9,13 @@
 
 import tomllib
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 
 from patch_helpers import patched
 
-import academic_spider as spider
 import web.server as web
+from spider import academic_spider as spider
 from spider import index
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,7 +41,7 @@ class MetadataTests(unittest.TestCase):
 
     def test_both_console_scripts_are_declared_and_resolvable(self):
         scripts = _pyproject()["project"]["scripts"]
-        self.assertEqual(scripts["scholarspider"], "academic_spider:main")
+        self.assertEqual(scripts["scholarspider"], "spider.academic_spider:main")
         self.assertEqual(scripts["scholarspider-web"], "web.server:main")
         self.assertTrue(callable(spider.main))
         self.assertTrue(callable(web.main))
@@ -49,10 +50,8 @@ class MetadataTests(unittest.TestCase):
         # 不装 web 的话 `pip install` 到的只有命令行，界面没了——而 README 是把
         # 界面当主要用法写的。
         include = _pyproject()["tool"]["setuptools"]["packages"]["find"]["include"]
-        self.assertIn("spider*", include)
-        self.assertIn("web*", include)
-        modules = _pyproject()["tool"]["setuptools"]["py-modules"]
-        self.assertIn("academic_spider", modules)
+        self.assertIn("spider", include)
+        self.assertIn("web", include)
         self.assertIs(spider.spider_index, index)
         data = _pyproject()["tool"]["setuptools"]["package-data"]
         self.assertIn("static/js/*", data["web"])
@@ -61,11 +60,8 @@ class MetadataTests(unittest.TestCase):
 class InstalledLayoutTests(unittest.TestCase):
     """界面自己找路：子进程脚本、静态目录、运行根目录都得在。"""
 
-    def test_the_spider_script_the_server_will_run_exists(self):
-        # `_launch` 拿 SPIDER 去起子进程。指向不存在的文件时表现是「任务启动后
-        # 立刻失败」，而不是任何明显的配置错误。
-        self.assertTrue(web.SPIDER.is_file(), web.SPIDER)
-        self.assertEqual(web.SPIDER.name, "academic_spider.py")
+    def test_the_browser_subprocess_module_resolves(self):
+        self.assertEqual(find_spec(web.CLI_MODULE).origin, spider.__file__)
 
     def test_the_static_tree_is_complete(self):
         self.assertTrue(web.STATIC_DIR.is_dir(), web.STATIC_DIR)
@@ -79,8 +75,6 @@ class InstalledLayoutTests(unittest.TestCase):
         self.assertTrue(web.DEFAULT_RUNS_DIR.name == "web-runs")
 
     def test_checkout_detection_uses_a_file_only_a_source_tree_has(self):
-        # 不能用「旁边有没有 academic_spider.py」判断：装好的 wheel 里它也在
-        # site-packages 下（它是顶层 py-module），两种布局看起来一样。
         self.assertEqual(web.CHECKOUT, (web.ROOT / "pyproject.toml").is_file())
         self.assertEqual(web.WORK_ROOT, web.ROOT if web.CHECKOUT else Path.cwd())
 
@@ -116,7 +110,7 @@ class LiveGlobalTests(unittest.TestCase):
     def test_the_facade_reads_it_live_instead_of_binding_a_copy(self):
         # 靠 PEP 562 的模块级 __getattr__ 提供读取，而不是 `from ... import` 一份值。
         # 一旦有人改回真正 import，副本问题就回来了，这条会失败。
-        source = (ROOT / "academic_spider.py").read_text(encoding="utf-8")
+        source = Path(spider.__file__).read_text(encoding="utf-8")
         self.assertIn("_LIVE_GLOBALS", source)
         self.assertIn("def __getattr__(name):", source)
         self.assertNotIn("SEMANTIC_SCHOLAR_API_KEY,", source.split("__getattr__")[0][-800:])

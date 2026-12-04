@@ -107,7 +107,7 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
         with tempfile.TemporaryDirectory(prefix="scholarspider-history-") as folder:
             output = Path(folder)
             flags = server.browser_search_args([query], list(browser_sites), output, 10, years)
-            done = subprocess.run([sys.executable, str(server.SPIDER), *flags], check=False)
+            done = subprocess.run([sys.executable, "-m", server.CLI_MODULE, *flags], check=False)
             browser_error = done.returncode != 0
             browser_rows = server.run_records(output)["rows"]
             data["rows"] = merge_batches([data["rows"], browser_rows])
@@ -163,7 +163,7 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="academic_spider.py", description=console_text("检索学术论文"))
+    parser = argparse.ArgumentParser(prog="scholarspider", description=console_text("检索学术论文"))
     commands = parser.add_subparsers(dest="command", required=True)
     search = commands.add_parser("search", help=console_text("按主题、论文标题或 DOI 检索"))
     search.add_argument("query", nargs="?", help=console_text("留空时交互输入"))

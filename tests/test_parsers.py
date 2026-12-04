@@ -22,7 +22,7 @@ import json
 import pytest
 from selenium.common.exceptions import TimeoutException, WebDriverException
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class _ScriptDriver:

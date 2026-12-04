@@ -59,7 +59,7 @@ try {
         # moves when you add a diagnostic script and says nothing about the
         # code that ships.
         $pytestArgs += @(
-            '--cov=academic_spider', '--cov=spider', '--cov=web.server',
+            '--cov=spider', '--cov=web.server',
             '--cov-report=term-missing:skip-covered'
         )
     }

@@ -11,7 +11,7 @@ import sqlite3
 
 import pytest
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class _Element:

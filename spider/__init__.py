@@ -1,8 +1,6 @@
 """scholarspider 的内部模块。
 
-入口仍然是仓库根下的 ``academic_spider.py``：它 import 这些模块并把名字再导出，
-所以 ``import academic_spider as spider; spider.extract_wanfang`` 这类用法（以及
-诊断脚本、verify-*.ps1、web/server.py 起的子进程）都不受影响。
+``spider.academic_spider`` 是终端入口，也会重新导出抓取和导出函数供测试及工具使用。
 """
 
 # 版本只有这一处。pyproject 用 [tool.setuptools.dynamic] 从这里读，CLI 的

@@ -1,174 +1,148 @@
+<div align="center">
+
+<img src="docs/readme-banner.png" width="100%" alt="ScholarSpider and a preview of its paper search interface">
+
 # ScholarSpider
 
-简体中文 | [English](docs/README.en.md)
+**在本机检索、收藏和导出学术论文**<br>
+**Search, save, and export academic papers from your desktop**
 
-本地学术检索工作台。输入研究主题，从 OpenAlex、Crossref、arXiv 等十几个开放接口同时查询，结果边返回边显示，可筛选、排序、导出参考文献，有开放全文时直接下载 PDF。
+[![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3975c6?style=flat-square)](#zh) [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-315a77?style=flat-square)](#en) [![MIT License](https://img.shields.io/badge/License-MIT-32795b?style=flat-square)](LICENSE)
 
-搜索请求发往选中的文献来源。收藏和检索历史保存在项目的 `out/collections.json`。旧版的收藏和保存过的检索也可以在新版里查看。
+**[简体中文](#zh) · [English](#en) · [配置与测试 / Configuration & Tests](#reference)**
 
----
+</div>
 
-## 打开网页版
+<a name="zh"></a>
 
-在 **64 位 Windows 10 / 11** 上，从 GitHub 的 **Code → Download ZIP** 下载整个项目并解压。打开解压后的项目文件夹，双击带蜘蛛图标的 **ScholarSpider.exe**。
-首次启动会自动准备内置 Python，并在 ScholarSpider 窗口里打开网页。窗口使用 Microsoft Edge WebView2 Runtime。输入研究主题后点 **检索**。
+## 简体中文
 
-点窗口右上角 **X** 或页脚 **关闭此页** 会显示同一个退出提醒。勾选 **以后不再提示** 并确认关闭后，下次会直接关闭。在 **怎么用** 中可以恢复提醒。关闭最后一个 ScholarSpider 页面后，服务会在几秒内停止，并结束正在进行的检索。刷新页面或只关闭其中一个页面时，服务会继续运行。
+ScholarSpider 同时查询 OpenAlex、Crossref、arXiv 等开放学术来源。结果随来源响应逐步显示，可按语言和年份筛选、打开可用的开放全文，或导出到 Zotero。
 
-如果启动时提示缺少 WebView2，可安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，然后再次双击启动。
+### 双击开始
 
-启动器附带的 WebView2 SDK 文件适用 [Microsoft 许可](launcher/windows/WebView2-LICENSE.txt)及[第三方声明](launcher/windows/WebView2-NOTICE.txt)。
+在 **64 位 Windows 10 或 11** 上，在 GitHub 选择 **Code → Download ZIP**，解压整个项目，然后双击 **ScholarSpider.exe**。程序会准备内置 Python 并打开检索窗口。若启动时提示缺少 WebView2，安装运行时后再次双击。 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 
-在搜索区下方展开 **Run logs**（运行日志），可查看检索和本地服务记录。切换界面语言时，已有日志和新的日志都会更新。第三方错误详情保留原文。
+1. 输入主题、论文题名或 DOI，例如 `唐代边塞诗`。也可以从 **Help** 点击示例直接检索。
+2. 点论文标题看详情。用 **PDF** 打开可用全文，或点 **原文** 前往来源页。
+3. 点 **收藏**，之后从右上角打开 **收藏夹**。在 **历史记录** 中点一条，用原来的来源和年份再次检索。
+4. 在结果区选 **导出 → RIS**，将当前筛选清单导入 Zotero。**导出检索记录** 会同时保存查询、来源状态和论文清单。
 
-网页默认使用英文。用顶栏的 **Language**（语言）切换中英文，用 **Text size**（字体大小）调整字号。设置保存在当前浏览器或 ScholarSpider 窗口中。点 **Help**（怎么用）可翻页阅读使用指南，或从主题列表直接跳转。
+> 网页默认用英文，并默认显示英文论文。在顶栏用 **Language** 切换界面语言，用 **Text size** 调整字号。要在英文界面看中文论文，在结果筛选里选择 **All languages**。
 
-## 在终端检索
+<details>
+<summary>关闭窗口、刷新与查看日志</summary>
 
-安装 Python 3.11 或更高版本后，在项目目录打开 PowerShell。终端的 `search` 和网页使用同一套开放来源检索，共用本机历史记录和收藏夹。[Python 下载](https://www.python.org/downloads/)
+- 关闭最后一个 ScholarSpider 页面后，本地服务和正在进行的检索会在几秒内退出。刷新或只关其中一个页面时，服务会继续运行。
+- 刷新会找回当前检索词、已返回的论文和筛选条件。尚未返回的开放接口会标记为未完成。可重新检索。
+- 在关闭提醒里勾选 **以后不再提示** 并确认关闭后，下次会直接退出。可在 **Help** 恢复提醒。
+- 搜索框下的 **Run logs** 显示检索和本地服务日志。第三方错误详情保留原文。
+
+</details>
+
+### 用终端检索
+
+安装 Python 3.11 或更新版本后，在项目目录打开 PowerShell。终端和网页共用开放来源、收藏和检索历史。 [下载 Python](https://www.python.org/downloads/)
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
 py -3 -m pip install .
-py -3 academic_spider.py search "Attention Is All You Need"
-py -3 academic_spider.py history
-py -3 academic_spider.py history --rerun 1
-py -3 academic_spider.py library
+py -3 -m spider.academic_spider search "Attention Is All You Need"
 ```
 
-`search` 后可直接输入主题、论文名或 DOI。省略检索词时会提示输入。可用 `--year-from 2020 --year-to 2025` 限定出版年份，用 `--sites pubmed` 指定开放接口、用 `--limit 5` 限制显示条数、用 `--save 1` 收藏本次清单里的第 1 篇。
+安装后也可直接运行 `scholarspider search "Attention Is All You Need"`。用 `scholarspider history` 查看记录，`scholarspider history --rerun 1` 重跑第 1 条，`scholarspider library` 查看收藏。
 
-终端默认使用英文。需要中文时，在当前 PowerShell 运行 `$env:SCHOLARSPIDER_LANG = 'zh-CN'`。
+<details>
+<summary>终端选项、来源和备份</summary>
 
-`search` 会显示失败或只返回部分结果的来源。正常零命中时退出码为 0。检索未完成且没有可显示的论文时退出码为 1。
+- `search` 支持按主题、题名或 DOI 查询。用 `--sites pubmed` 指定来源，`--year-from 2020 --year-to 2025` 限定年份，`--limit 5` 限制显示条数，`--save 1` 收藏第 1 条。正常零命中返回退出码 0，检索未完成且没有可显示的论文返回 1。
+- 批量检索可重复传入 `--keyword`，用 `--no-pdf` 只保存书目，用 `--export csv`、`ris` 或 `bibtex` 导出。默认输出到 `papers/`，各站点的执行结果写在 `run-summary.json`。
+- 在终端设置 `$env:SCHOLARSPIDER_LANG = 'zh-CN'` 可切换为简体中文。
+- 网页默认勾选 OpenAlex、Crossref 和 arXiv。其他开放接口可在 **学科包** 中选择。查询知网、万方或维普的公开书目时，从同一处选择 **浏览器来源**。ACL Anthology、CVF、PMLR 和 ECCV 等本机索引在后台检查更新。
+- 收藏和历史保存在项目的 `out/collections.json`，检索词会发送给选中的文献来源。换电脑或升级时，可在 **收藏夹 → 操作** 备份和恢复。恢复会保留已有条目的标签和笔记。损坏的原文件会另存为 `out/collections.damaged-*.json`。
 
-批量检索、浏览器来源和文件导出仍可通过下文的命令行参数使用。例如 `py -3 academic_spider.py --keyword "lung cancer" --sites pubmed --limit 5 --no-pdf` 会把书目写入 `papers/results.jsonl`。
+</details>
 
-`run-summary.json` 记录每个站点和关键词的结果。正常零命中的 `count` 是 0，失败时是 `null`，错误原因见 `error`。所有任务失败时，终端退出码为 1。
+[↑ 回到顶部](#scholarspider)
 
----
+<a name="en"></a>
 
-## 使用方法
+## English
 
-1. **输入研究主题或论文标题**，例如 `唐代边塞诗` 或 `Attention Is All You Need`。也可以打开 **怎么用**，点击示例直接检索。中文示例仅在简体中文界面显示。
-2. 点"检索"，结果边返回边显示
-3. 英文界面默认筛选英文论文。要同时看中文和其他语言，在结果筛选区选择 **All languages**（全部语言）。窄屏下先点 **Filters**（结果筛选）。
-4. 点论文标题查看详情。点 **PDF** 打开可用的开放全文，或点 **原文** 访问来源页。
-5. 点论文旁的 **收藏**，之后从网页右上角打开 **收藏夹**。旁边的 **历史记录** 保存每个检索词最近一次使用的来源和年份，点一条即可恢复条件并检索
-6. 打开结果区的 **导出** 菜单，选择 **导出 RIS** 将当前筛选结果导入 Zotero。选择 **导出检索记录** 可保存对应的年份、来源状态和论文清单。
+ScholarSpider searches public academic sources such as OpenAlex, Crossref, and arXiv. Results appear as sources respond. Filter by language and year, open available open-access PDFs, or export citations to Zotero.
 
-打开 **收藏夹** 的 **操作** 菜单，选择 **导出 RIS** 可导出全部收藏。换电脑或升级前，可在同一菜单备份收藏和历史，并在新项目里恢复备份。恢复时会添加缺少的条目，已有条目的标签和笔记优先保留。
+### Open the app
 
-如果收藏和历史文件损坏，可在同一菜单导入有效备份。程序会把损坏的原文件另存到 `out/collections.damaged-*.json`。
+On **64-bit Windows 10 or 11**, choose **Code → Download ZIP** on GitHub, extract the whole project, and double-click **ScholarSpider.exe**. It prepares the bundled Python runtime and opens the search window. If prompted, install WebView2 and open the app again. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 
-刷新当前标签页时，网页会恢复检索词、已返回的论文和筛选条件。刷新前尚未返回的开放接口会标记为未完成，可重新检索。
+1. Enter a topic, title, or DOI. You can also select a search example under **Help**.
+2. Select a paper title for details. Choose **PDF** for an available full text or **Source** to visit the original record.
+3. Use **Save** to keep a paper in your **Library**. Select an entry in **Search history** to search again with its last-used sources and years.
+4. Choose **Export → RIS** to import the filtered list into Zotero. **Export search record** also saves the query, source outcomes, and paper list.
 
-年份筛选会按所选范围重新查询支持年份的开放来源，并筛选清单。资料可用时，期刊论文优先显示正式卷期年份。
+> The app starts in English and shows English papers by default. Use **Language** and **Text size** in the top bar. Choose **All languages** in the results filters to include papers in other languages.
 
-如果已经知道论文的 DOI（数字对象标识符），可直接输入编号或 DOI 链接，查找对应的单篇论文。
+<details>
+<summary>Closing, refreshing, and viewing logs</summary>
 
-纯中文主题搜索已勾选的 OpenAlex、Crossref 和中文浏览器站点。用英文关键词可以搜索 arXiv、PubMed 等英文来源。
+- Closing the last ScholarSpider page stops the local service and any active search within a few seconds. Refreshing or closing one of several pages keeps the service running.
+- Refresh restores the query, papers already received, and filters. Sources that had yet to respond are marked incomplete. Search again to retry them.
+- Select **Don't show again** and confirm closing to skip future reminders. You can restore the reminder under **Help**.
+- **Run logs** below the search box shows search and service activity. Third-party errors keep their original text.
 
-需要查知网、万方或维普的公开书目信息时，打开搜索框下方的 **学科包**，在 **浏览器来源** 勾选站点。程序会打开 Edge，结果合并进同一清单。可下载全文来自公开学术接口提供或标记为开放获取的副本。
+</details>
 
----
+### Search from a terminal
 
-## 网络要求
-
-| 来源 | 是否需要代理 |
-|---|---|
-| OpenAlex、Crossref、OpenAIRE | 通常可直连 |
-| arXiv、PubMed、Europe PMC、Semantic Scholar、HAL、Zenodo | 通常需要 VPN/代理 |
-| 知网、万方、维普的公开书目 | 通常可直连 |
-
-没有代理时，英文来源会在界面提示"未连通"，不影响其余来源。
-
-OpenAlex 匿名请求共用公网 IP 的日额度。已有自己的 API 密钥时，可设置环境变量 `OPENALEX_API_KEY` 后重启 ScholarSpider。遇到 OpenAlex 限流时，已返回的页面仍可查看，Crossref 等来源继续检索。
-
----
-
-## 来源清单
-
-**开放接口**：首次打开网页默认勾选 OpenAlex、Crossref 和 arXiv。可按需勾选 PubMed、Europe PMC、OpenReview、Semantic Scholar、HAL、Zenodo、NBER、INSPIRE、DOAJ、OpenAIRE、zbMATH Open、ERIC。
-
-**本机索引**（首次启动在后台构建）：ACL Anthology、CVPR / ICCV（2023 年起）、ICML（2020 年起）、ECCV（2024 年起），以及 Nature、Science、Cell、NEJM 等期刊的 Crossref 记录。网页服务启动时检查会议目录，持续运行时每 24 小时再检查一次。网络或解析失败仍可检索已收录的论文。
-
-**浏览器站点**（勾选后查询公开书目）：知网、万方、维普。
-
----
-
-## 常用命令行参数
-
-终端模式支持下列参数。脚本可用 `--keyword` 直接传入检索词。
-
-| 参数 | 说明 |
-|---|---|
-| `--keyword TEXT` | 检索词（可多次指定） |
-| `--sites LIST` | 逗号分隔的站点名，默认所有支持的公开来源 |
-| `--limit N` | 每站点最多 N 条，默认 20 |
-| `--output DIR` | 结果目录，默认 `./papers` |
-| `--year-from / --year-to` | 年份范围 |
-| `--headed` | 显示浏览器窗口 |
-| `--export FORMAT` | 检索结束后导出 CSV、RIS 或 BibTeX |
-
----
-
-## 测试
-
-项目根目录提供 `ScholarSpider.exe` 和 `academic_spider.py` 两个入口。构建和验收脚本在 `scripts/`，示例配置在 `configs/`，Windows 启动器源码在 `launcher/windows/`。网页资源在 `web/`，网页和终端共用的排序与去重在 `spider/search/`。[架构](docs/architecture.md)
+Install Python 3.11 or later and open PowerShell in the project folder. The terminal shares public search sources, library entries, and history with the web app. [Download Python](https://www.python.org/downloads/)
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
+py -3 -m pip install .
+py -3 -m spider.academic_spider search "Attention Is All You Need"
+```
+
+Once installed, you can also run `scholarspider search "Attention Is All You Need"`. Use `scholarspider history` to list searches, `scholarspider history --rerun 1` to repeat the first entry, or `scholarspider library` to list saved papers.
+
+<details>
+<summary>Terminal options, sources, and backups</summary>
+
+- Give `search` a topic, title, or DOI. Set `--sites pubmed` to choose a source, `--year-from 2020 --year-to 2025` to limit years, `--limit 5` to limit displayed results, or `--save 1` to save the first paper. A completed search with no matches exits with code 0. An incomplete search with no displayed papers exits with code 1.
+- For batch searches, repeat `--keyword`, use `--no-pdf` to save only records, or use `--export csv`, `ris`, or `bibtex`. The default output folder is `papers/`. Each source's outcome is recorded in `run-summary.json`.
+- Set `$env:SCHOLARSPIDER_LANG = 'zh-CN'` in PowerShell to switch the terminal to Simplified Chinese.
+- The web app selects OpenAlex, Crossref, and arXiv by default. Choose more APIs under **Subjects**, or select **Browser sources** to search public CNKI, Wanfang, and VIP records. The app refreshes local indexes such as ACL Anthology, CVF, PMLR, and ECCV in the background.
+- Queries go to selected sources. Library entries and search history are stored in `out/collections.json`. To back them up or restore them, open **Library → Actions**. Restoring keeps existing tags and notes. The app saves any damaged original as `out/collections.damaged-*.json`.
+
+</details>
+
+[↑ Back to top](#scholarspider)
+
+<a name="reference"></a>
+
+## 配置与测试 · Configuration & Tests
+
+| 环境变量 · Variable | 用途 · Purpose |
+| --- | --- |
+| `OPENALEX_API_KEY` | 使用自己的 OpenAlex 配额 · Use your own OpenAlex quota |
+| `OPENALEX_MAILTO` | OpenAlex 联系邮箱 · Contact email for OpenAlex |
+| `ADS_API_TOKEN` | NASA ADS 接口令牌 · NASA ADS API token |
+
+如需批量检索配置，可复制示例为 `spider.toml`，运行时加 `--config spider.toml`。
+
+For batch search defaults, copy the example to `spider.toml` and pass `--config spider.toml`. [配置示例 · Example configuration](configs/spider.example.toml)
+
+```powershell
 py -3 -m pip install ".[dev]"
-.\scripts\run-tests.ps1
-```
-
-带真实浏览器的测试（需要 Edge）：
-
-```powershell
 ./scripts/run-tests.ps1 -WithBrowser
+./scripts/verify-windows-launcher.ps1
 ```
 
-在新检出的 Windows 目录运行 `./scripts/verify-windows-launcher.ps1` 可验证首次启动、内置依赖和本地网页。
+在新检出的 Windows 目录运行启动器验收。运行检索质量基准前，先启动网页，再运行 `py -3 probes/benchmark_search_quality.py --port 8765 --check`。
 
-### 复测网页检索质量
+Run launcher verification in a fresh Windows checkout. Start the web app before running the benchmark with `py -3 probes/benchmark_search_quality.py --port 8765 --check`. [项目架构 · Architecture](docs/architecture.md) · [检索基准案例 · Benchmark cases](probes/search_quality_cases.json)
 
-启动 ScholarSpider 后，在项目目录运行下列命令。需要 Edge 和已安装的 Python 项目依赖。若网页使用其他端口，替换 `8765`。
+ScholarSpider 检索公开书目与开放获取链接，遵守来源的登录、验证和订阅要求。本地服务监听 `127.0.0.1`。
 
-```powershell
-$env:PYTHONIOENCODING = 'utf-8'
-py -3 probes/benchmark_search_quality.py --port 8765
-```
+ScholarSpider searches public metadata and open-access links. It respects sign-in, verification, and subscription requirements. The local service listens on `127.0.0.1`.
 
-基准通过真实网页检索，用预先登记的 DOI、arXiv ID 或 PMID 匹配代表论文。报告记录合并后排名、前十中已知的重复版本，以及年份筛选前后的排名。前十命中率以样例指定论文为分母。可用 `--case staggered-did` 单独复跑一个样例。
-
-加上 `--check` 可验证样例指定的最高允许名次、DOI 精确命中和零命中。退出码 1 表示未达到预期。退出码 2 表示来源异常或运行中断导致至少一项无法判定。
-
-样例保存在 `probes/search_quality_cases.json`，报告写入 `archive/runs/search-quality/`。逐来源查看 `sourceCounts` 和 `sourceErrors`，便于复跑时判断网络或来源覆盖的变化。
-
----
-
-## 配置
-
-可选环境变量：
-
-| 变量 | 说明 |
-|---|---|
-| `OPENALEX_MAILTO` | OpenAlex 联系邮箱（提高稳定性） |
-| `ADS_API_TOKEN` | NASA/ADS 接口令牌 |
-
-可从示例复制一份 `spider.toml`，并在批量检索命令中加 `--config spider.toml`。[配置示例](configs/spider.example.toml)
-
----
-
-## 注意事项
-
-- 只聚合公开元数据和开放获取链接，不绕过登录、验证码或付费墙
-- PDF 能否下载取决于来源，本工具不提供付费内容
-- 应用仅监听 `127.0.0.1`，不对外暴露
-
----
-
-## 许可
-
-MIT License。[许可证全文](LICENSE)
+[MIT License](LICENSE) · [WebView2 SDK 许可 · SDK license](launcher/windows/WebView2-LICENSE.txt) · [第三方声明 · Third-party notices](launcher/windows/WebView2-NOTICE.txt)

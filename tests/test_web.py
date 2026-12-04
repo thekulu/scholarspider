@@ -29,8 +29,8 @@ from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import academic_spider as spider  # noqa: E402
 import web.server as web  # noqa: E402
+from spider import academic_spider as spider  # noqa: E402
 from spider.search.results import merge_batches, merge_rows  # noqa: E402
 
 

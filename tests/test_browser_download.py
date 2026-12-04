@@ -8,7 +8,7 @@ from threading import Thread
 
 from patch_helpers import patched
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class BrowserPdfDownloadTests(unittest.TestCase):

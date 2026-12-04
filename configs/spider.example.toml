@@ -1,6 +1,6 @@
 # 默认参数。用法：
 #
-#     py -3 academic_spider.py --config spider.toml --keyword "deep learning"
+#     py -3 -m spider.academic_spider --config spider.toml --keyword "deep learning"
 #
 # 命令行上写的任何参数都会覆盖这里，所以这个文件是「默认值」不是「配置锁定」。
 # 复制一份改名成 spider.toml 再改；这个 .example 文件本身不会被读取。

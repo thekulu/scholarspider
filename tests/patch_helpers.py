@@ -15,7 +15,7 @@ from __future__ import annotations
 import contextlib
 from unittest import mock
 
-import academic_spider as spider
+from spider import academic_spider as spider
 from spider import cnki, download, fallback, runtime, slider
 
 # 门面在前：调用方在 main 里的名字靠它，层模块靠各自的绑定。

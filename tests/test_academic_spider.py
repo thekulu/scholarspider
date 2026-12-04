@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from patch_helpers import patched
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class FacadeReexportTests(unittest.TestCase):
@@ -42,7 +42,8 @@ class FacadeReexportTests(unittest.TestCase):
 
     def test_every_name_moved_into_the_package_is_still_on_the_entry_point(self):
         # The SQLite index has always been exposed as a module, via spider_index.
-        modules = sorted(p for p in self.PACKAGE.glob("*.py") if p.name not in {"__init__.py", "index.py"})
+        modules = sorted(p for p in self.PACKAGE.glob("*.py")
+                         if p.name not in {"__init__.py", "academic_spider.py", "index.py"})
         self.assertTrue(modules, "spider/ 里应当有模块")
         missing = {}
         for module in modules:
@@ -73,13 +74,13 @@ class OptionalSeleniumTests(unittest.TestCase):
 
     def test_missing_selenium_allows_importing_the_entry_point(self):
         result = self._run_without_selenium(
-            "import academic_spider\nassert academic_spider.webdriver is None\n")
+            "from spider import academic_spider\nassert academic_spider.webdriver is None\n")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_starting_a_browser_without_selenium_gives_install_instructions(self):
         result = self._run_without_selenium(
             "from pathlib import Path\n"
-            "from academic_spider import make_driver\n"
+            "from spider.academic_spider import make_driver\n"
             "make_driver(Path('.'), True, None)\n"
         )
         self.assertNotEqual(result.returncode, 0)

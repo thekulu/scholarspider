@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class _SwitchTo:

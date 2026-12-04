@@ -10,7 +10,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import MagicMock, patch
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 TITLE_SELECTOR = "#gridTable tbody tr td.name a, #gridTable tbody tr td:nth-child(2) a"
 ROW_SELECTOR = "#gridTable tbody tr"

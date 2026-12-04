@@ -43,7 +43,6 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY pyproject.toml README.md LICENSE ./
-COPY academic_spider.py ./
 COPY spider/ ./spider/
 COPY web/ ./web/
 COPY tests/ ./tests/

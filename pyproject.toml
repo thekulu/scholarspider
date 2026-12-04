@@ -38,21 +38,14 @@ dev = [
 ]
 
 [project.scripts]
-scholarspider = "academic_spider:main"
+scholarspider = "spider.academic_spider:main"
 scholarspider-web = "web.server:main"
 
 [project.urls]
 Homepage = "https://github.com/thekulu/scholarspider"
 
-[tool.setuptools]
-# 扁平布局：一个终端入口和两个包。不写 packages 的话 setuptools 的自动发现
-# 会把 probes/ 和 tests/ 一起收进去（它们都在根下）。
-py-modules = ["academic_spider"]
-
 [tool.setuptools.packages.find]
-# web 必须一起装：不装的话 `pip install` 到的只有命令行，界面没了——
-# 而 README 是把界面当主要用法写的。
-include = ["spider*", "web*"]
+include = ["spider", "spider.*", "web", "web.*"]
 
 [tool.setuptools.dynamic]
 version = {attr = "spider.__version__"}

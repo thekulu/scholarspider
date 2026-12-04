@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from patch_helpers import patched
 
-import academic_spider as spider
+from spider import academic_spider as spider
 
 
 class EndToEndWorkflowTests(unittest.TestCase):
