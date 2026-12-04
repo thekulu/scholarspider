@@ -262,7 +262,7 @@ def _wait_for(driver, selector: str, timeout: float = 15.0) -> None:
 
 
 @contextmanager
-def fixture_server():
+def fixture_server(*, damaged_collections=False):
     root = Path(__file__).resolve().parent.parent
     sys.path.insert(0, str(root))
     from web import server
@@ -307,6 +307,8 @@ def fixture_server():
 
     with tempfile.TemporaryDirectory() as directory:
         server.DEFAULT_RUNS_DIR = Path(directory) / "runs"
+        if damaged_collections:
+            (Path(directory) / "collections.json").write_text("{", encoding="utf-8")
         with server._Server(("127.0.0.1", 0), Handler) as http:
             threading.Thread(target=http.serve_forever, daemon=True).start()
             try:
@@ -378,12 +380,22 @@ def check_search_workflow(driver, port, release_page):
     check("鼠标按住收藏时保持当前结果和按钮", find(".action-save") == save)
     ActionChains(driver).release().perform()
     wait.until(lambda _: len(driver.find_elements(By.CSS_SELECTOR, ".result-entry")) == 2)
-    wait.until(lambda _: driver.switch_to.active_element.get_dom_attribute("aria-pressed") == "true")
+    wait.until(lambda page: page.execute_script("return document.activeElement.getAttribute('aria-pressed') === 'true';"))
     check("后续结果抵达后焦点和收藏状态仍对应原论文", driver.execute_script("""
       return document.activeElement.closest('.result-entry')
         .querySelector('.result-paper-title').textContent === 'Employment survey';
     """))
     check("部分来源失败时保留现有论文", "OpenAlex returned partial results" in find("#result-source-status").text)
+
+    find("#filter-toggle").click()
+    find("#quick-filter").send_keys("replication")
+    wait.until(lambda _: find(".result-paper-title").text == "Employment survey replication")
+    driver.refresh()
+    wait.until(lambda _: find(".result-paper-title").text == "Employment survey replication")
+    check("刷新后恢复检索词、结果、筛选和来源状态",
+          find("#topic").get_property("value") == "employment survey"
+          and find("#quick-filter").get_property("value") == "replication"
+          and "partial results" in find("#result-source-status").text)
 
     choose_display_option(driver, "ui-language", "zh-CN")
     search("unavailable fixture", ["crossref"])
@@ -406,18 +418,21 @@ def download_collections_backup(driver, directory):
     return backup
 
 
-def check_collections_restore(driver, port, backup):
+def check_collections_restore(driver, port, backup, *, damaged=False):
     driver.get(f"http://127.0.0.1:{port}/")
     wait = WebDriverWait(driver, 8)
     wait.until(lambda page: page.find_element(By.ID, "library-btn").text.endswith("(0)"))
     driver.find_element(By.ID, "library-btn").click()
     wait.until(lambda page: page.find_element(By.ID, "library").get_dom_attribute("open") is not None)
+    if damaged:
+        check("损坏的收藏文件在英文界面显示恢复提示",
+              "Restore a backup from Library" in driver.find_element(By.ID, "library").text)
     driver.find_element(By.ID, "library-backup-file").send_keys(str(backup))
     wait.until(lambda page: "Employment survey" in page.find_element(By.ID, "library").text)
     driver.find_element(By.ID, "library-close").click()
     driver.find_element(By.ID, "history-btn").click()
     wait.until(lambda page: "employment survey" in page.find_element(By.ID, "search-history").text)
-    check("全新数据目录恢复备份后可查看收藏和检索历史", True)
+    check("从损坏文件恢复了收藏和历史" if damaged else "全新数据目录恢复备份后可查看收藏和检索历史", True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -433,6 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
     driver = webdriver.Edge(options=options)
     console: list = []
+    damaged_port = None
     try:
         driver.set_window_size(1500, 950)
         if args.fixture:
@@ -443,10 +459,14 @@ def main(argv: list[str] | None = None) -> int:
                     backup = download_collections_backup(driver, Path(directory))
                 with fixture_server() as (port, _):
                     check_collections_restore(driver, port, backup)
+                with fixture_server(damaged_collections=True) as (damaged_port, _):
+                    check_collections_restore(driver, damaged_port, backup, damaged=True)
         else:
             run(driver, args.port)
         console = [entry for entry in driver.get_log("browser")
-                   if entry.get("level") == "SEVERE"]
+                   if entry.get("level") == "SEVERE"
+                   and not (damaged_port and f":{damaged_port}/api/collections" in entry["message"]
+                            and "409" in entry["message"])]
     finally:
         driver.quit()
 

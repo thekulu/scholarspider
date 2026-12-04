@@ -48,7 +48,12 @@ from spider.search.results import (
 )
 
 if __package__:
-    from .collections_store import read_collections, restore_collections, update_collections
+    from .collections_store import (
+        DamagedCollections,
+        read_collections,
+        restore_collections,
+        update_collections,
+    )
     from .localization import (
         LOG_FRAME_PREFIX,
         LocalizedFormatter,
@@ -59,7 +64,12 @@ if __package__:
         message,
     )
 else:
-    from collections_store import read_collections, restore_collections, update_collections
+    from collections_store import (
+        DamagedCollections,
+        read_collections,
+        restore_collections,
+        update_collections,
+    )
     from localization import (
         LOG_FRAME_PREFIX,
         LocalizedFormatter,
@@ -2298,6 +2308,8 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             try:
                 return self._json(read_collections(path))
+            except DamagedCollections:
+                return self._error(409, "收藏和历史文件已损坏。请在收藏夹中恢复备份。")
             except (OSError, ValueError):
                 return self._error(500, "读取本机收藏数据失败")
 

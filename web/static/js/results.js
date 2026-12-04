@@ -7,6 +7,7 @@ import { html, render } from "./html.js";
 import { latest, post } from "./api.js";
 import { yearOf } from "./format.js";
 import { searchRunning, state } from "./store.js";
+import { saveSearchView } from "./search-session.js";
 import { deferResultUpdate, flushResultUpdates, holdResultUpdates, toast } from "./ui.js";
 import {
   isSaved, rowKey, toggleSaved,
@@ -184,6 +185,7 @@ export function setSearchProgress(text) {
 }
 
 export function renderSearchOutcome(shown) {
+  queueSearchViewSave();
   if (deferResultUpdate(renderSearchOutcome)) return;
   const search = state.searchMeta;
   const sources = Object.entries(search?.sourceStatus || {});
@@ -229,6 +231,38 @@ export function renderSearchOutcome(shown) {
   setText($("result-empty-detail"), detail);
   setText(action, label);
   action.dataset.operation = operation;
+}
+
+const resultFilters = ["quick-filter", "result-language", "result-year-from", "result-year-to", "result-sort"];
+let viewSavePending = false;
+
+function queueSearchViewSave() {
+  if (!state.searchMeta || viewSavePending) return;
+  viewSavePending = true;
+  queueMicrotask(() => {
+    viewSavePending = false;
+    const { query, sources, years, browserSites, browser, startedAt, sourceCounts, sourceStatus,
+      sourceErrors, timing, resultMergeFailed } = state.searchMeta;
+    void saveSearchView({
+      search: { query, sources, years, browserSites, browser, startedAt, sourceCounts, sourceStatus,
+        sourceErrors, timing, resultMergeFailed },
+      results: state.results,
+      browserJobId: state.mergeMode ? state.jobId : null,
+      filters: Object.fromEntries(resultFilters.map(id => [id, $(id).value])),
+      onlyPdf: $("only-oa").checked,
+      expanded: $("filter-toggle").getAttribute("aria-expanded"),
+      page: resultPage,
+    });
+  });
+}
+
+export function restoreResultView(view) {
+  for (const id of resultFilters) $(id).value = view.filters[id];
+  $("only-oa").checked = view.onlyPdf;
+  $("filter-toggle").setAttribute("aria-expanded", view.expanded);
+  resultSort = $("result-sort").value || "relevance";
+  resultPage = view.page;
+  renderResults();
 }
 
 function renderFilterSummary() {
@@ -639,6 +673,7 @@ export function wireResults(onYearChange) {
   $("filter-toggle").addEventListener("click", (event) => {
     const button = event.currentTarget;
     button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+    queueSearchViewSave();
   });
   for (const id of ["quick-filter", "only-oa", "result-language",
                     "result-year-from", "result-year-to"]) {

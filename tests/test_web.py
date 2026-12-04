@@ -1400,6 +1400,23 @@ class HttpRouteTests(unittest.TestCase):
                 self.assertEqual(search_cli.main(["history", "--rerun", "1"]), 0)
             search.assert_called_once_with("study", ["crossref"], years=("2023", "2023"))
 
+    def test_backup_restores_damaged_collections_and_preserves_the_original_file(self):
+        for damaged in (b"{", b'{"library": null, "searches": []}'):
+            with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                    web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"):
+                path = Path(directory) / "collections.json"
+                path.write_bytes(damaged)
+                backup = {"version": 1, "library": [{"key": "doi:example", "row": {"title": "Recovered"}}],
+                          "searches": [{"key": "history:study", "query": "study", "sources": ["crossref"]}]}
+                with self.assertRaises(HTTPError) as failure:
+                    self._get("/api/collections")
+                self.assertEqual(failure.exception.code, 409)
+                self.assertIn("Restore a backup from Library", json.load(failure.exception)["error_en"])
+                self.assertEqual(self._post("/api/collections", {"backup": backup})[0], 200)
+                self.assertEqual(json.loads(path.read_bytes()), {key: backup[key] for key in ("library", "searches")})
+                preserved, = Path(directory).glob("collections.damaged-*.json")
+                self.assertEqual(preserved.read_bytes(), damaged)
+
     def test_terminal_and_web_share_search_history_and_favorites(self):
         row = {"title": "Paper", "doi": "10.1234/example", "site": "crossref", "relevance": 100}
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(

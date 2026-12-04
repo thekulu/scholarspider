@@ -54,6 +54,10 @@ The command-line options below cover batch searches, browser sources, and file e
 
 Open **Actions** in the **Library** and choose **Export RIS** to export all saved papers. Before upgrading or moving to another computer, use the same menu to back up your library and history, then restore the backup in the new project. Restore adds missing entries and keeps the tags and notes of existing entries.
 
+If the library and history file is damaged, import a valid backup from the same menu. ScholarSpider saves a copy of the damaged file under `out/collections.damaged-*.json`.
+
+Refreshing the current tab restores the query, papers already received, and active filters. Open sources that had yet to respond are marked incomplete. Search again to retry them.
+
 Changing the year range refreshes the search with sources that support year limits and filters the results. Journal articles use the issue year when that metadata is available.
 
 If you know a paper's Digital Object Identifier (DOI), enter the identifier or its DOI link to look up that paper directly.

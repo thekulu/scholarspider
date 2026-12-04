@@ -260,7 +260,7 @@ async function finish(status) {
         updateSearchButton();
       }
     }
-  } else {
+  } else if (!state.searchMeta) {
     loadResults(state.resultsDir);
   }
 }
@@ -298,12 +298,19 @@ export async function startJob(path, body, label, { merge = false } = {}) {
 }
 
 /** 打开页面时接上正在跑（或刚结束）的那个任务。 */
-export async function resumeRunningJob() {
+export async function resumeRunningJob(savedJobId) {
   const snapshot = await api("/api/state");
   const job = snapshot.current;
   if (!job) return false;
   state.jobId = job.id;
   state.resultsDir = job.output;
+  if (savedJobId === job.id && state.searchMeta) {
+    state.mergeMode = true;
+    state.searchMeta.sourceBatches = [state.results?.rows?.length ? [state.results.rows] : []];
+    applyJobState(job);
+    if (!snapshot.running) await finish(job.status);
+    return true;
+  }
   if (snapshot.running) {
     setRunning(true, job);
   } else {

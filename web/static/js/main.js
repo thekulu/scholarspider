@@ -10,6 +10,7 @@ import { $, $$, clear, el } from "./dom.js";
 import { html, render } from "./html.js";
 import { api, post } from "./api.js";
 import { applyTheme, preferredTheme, searchRunning, state } from "./store.js";
+import { readSearchView } from "./search-session.js";
 import { toast, isDialogOpen } from "./ui.js";
 import { wireLog, clearLog, logError, renderSearchLog, writeLog } from "./log.js";
 import {
@@ -19,7 +20,7 @@ import {
 import {
   wireResults, resetResults, refreshSearchResults, openPaperDetail, renderResults,
   defaultResultLanguage, searchYears, flushSearchResults, downloadText, exportRis, focusResultFilter,
-  renderSearchOutcome,
+  renderSearchOutcome, restoreResultView,
   setSearchProgress,
 } from "./results.js";
 import { addNotice, clearNotices, formatFailure, renderNotices } from "./notices.js";
@@ -578,10 +579,18 @@ function wireSourcePreset() {
   });
 }
 
+let collectionsReadError = "";
+
 function renderLibrary() {
   const body = $("library-body");
   if (!body) return;
   clear(body);
+  $("library-backup").disabled = Boolean(collectionsReadError);
+  if (collectionsReadError) {
+    $("library-export").disabled = true;
+    body.append(el("p", { class: "library-empty", role: "alert", text: collectionsReadError }));
+    return;
+  }
   const items = listLibrary();
   $("library-export").disabled = !items.length;
   if (!items.length) {
@@ -651,6 +660,7 @@ function wireLibrary() {
     if (!file) return;
     try {
       await restoreBackup(JSON.parse(await file.text()));
+      collectionsReadError = "";
       renderLibrary();
       renderResults();
       toast(t("已恢复备份，已存在的条目保留原内容"), "ok");
@@ -669,6 +679,10 @@ function renderHistory() {
   const dialog = $("search-history");
   const body = $("history-body");
   clear(body);
+  if (collectionsReadError) {
+    body.append(el("p", { role: "alert", text: collectionsReadError }));
+    return;
+  }
   const entries = listSearches();
   if (!entries.length) {
     body.append(el("p", { text: t("还没有检索记录。") }));
@@ -733,9 +747,10 @@ function wireHistory() {
 async function refreshCollections() {
   try {
     await loadCollections();
+    collectionsReadError = "";
     if (state.results) renderResults();
   } catch (error) {
-    addNotice(t("收藏读取失败：{0}", error.message), "warn");
+    collectionsReadError = error.message;
   }
 }
 
@@ -1035,15 +1050,29 @@ async function boot() {
   wireHistory();
   wireLegal();
   wireShortcuts();
-  renderResults();
-
-  openPageConnection();
   void refreshCollections();
-
+  const view = await readSearchView();
+  if (view) {
+    const saved = view.search;
+    state.searchMeta = { ...makeSearch(saved.query, saved.sources, saved.years, saved.browserSites), ...saved };
+    state.results = view.results;
+    $("topic").value = saved.query;
+    $("current-query").textContent = saved.query;
+    for (const source of [...saved.sources, ...saved.browserSites]) {
+      if (!["complete", "failed", "partial", "blocked", "stopped"].includes(saved.sourceStatus[source])) {
+        saved.sourceStatus[source] = saved.sourceCounts[source] > 0 ? "partial" : "stopped";
+      }
+    }
+    restoreResultView(view);
+  } else {
+    renderResults();
+  }
   try {
-    await resumeRunningJob();
+    await resumeRunningJob(view?.browserJobId);
   } catch {
     // The event stream can still report the active browser job.
+  } finally {
+    openPageConnection();
   }
 }
 
