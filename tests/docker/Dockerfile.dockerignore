@@ -1,7 +1,5 @@
 # Keep local data and the Windows-only launcher out of the build context.
 ScholarSpider.exe
-archive/ 177 MB、out/ 171 MB 都是运行产物
-# 和历史证据，镜像里一个字节都不需要。
 archive/
 out/
 debug/

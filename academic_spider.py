@@ -209,7 +209,7 @@ except ImportError:
 # must work when the module is absent or the database is unreadable, because
 # the index is a cache and the PDFs are the product.
 try:
-    import spider_index
+    from spider import index as spider_index
 except ImportError:
     spider_index = None
 

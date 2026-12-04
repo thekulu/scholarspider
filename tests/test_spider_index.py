@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import spider_index
+from spider import index as spider_index
 
 
 class FingerprintTests(unittest.TestCase):

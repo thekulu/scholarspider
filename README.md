@@ -1,6 +1,6 @@
 # ScholarSpider
 
-简体中文 | [English](README.en.md)
+简体中文 | [English](docs/README.en.md)
 
 本地学术检索工作台。输入研究主题，从 OpenAlex、Crossref、arXiv 等十几个开放接口同时查询，结果边返回边显示，可筛选、排序、导出参考文献，有开放全文时直接下载 PDF。
 
@@ -29,7 +29,7 @@
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
-py -3 -m pip install -r requirements.txt
+py -3 -m pip install .
 py -3 academic_spider.py search "Attention Is All You Need"
 py -3 academic_spider.py history
 py -3 academic_spider.py history --rerun 1
@@ -119,7 +119,7 @@ OpenAlex 匿名请求共用公网 IP 的日额度。已有自己的 API 密钥�
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
-py -3 -m pip install -r requirements-dev.txt
+py -3 -m pip install ".[dev]"
 .\scripts\run-tests.ps1
 ```
 

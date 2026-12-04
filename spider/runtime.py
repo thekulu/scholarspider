@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 try:
-    import spider_index
+    from . import index as spider_index
 except ImportError:
     spider_index = None
 

@@ -1,6 +1,6 @@
 # ScholarSpider
 
-[简体中文](README.md) | English
+[简体中文](../README.md) | English
 
 ScholarSpider is a local workspace for finding academic papers. Search across open sources such as OpenAlex, Crossref, and arXiv. Results appear as they arrive. You can filter and sort results, export citations, and download available open-access PDFs.
 
@@ -16,7 +16,7 @@ Use the window's **X** or **Close this page** in the footer to close the page. S
 
 If the launcher reports that the WebView2 Runtime is missing, install it and reopen ScholarSpider. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 
-The launcher includes WebView2 SDK files. [Microsoft license](launcher/windows/WebView2-LICENSE.txt) · [Third-party notices](launcher/windows/WebView2-NOTICE.txt)
+The launcher includes WebView2 SDK files. [Microsoft license](../launcher/windows/WebView2-LICENSE.txt) · [Third-party notices](../launcher/windows/WebView2-NOTICE.txt)
 
 Expand **Run logs** below the search area to view search and local service logs. Changing the interface language also updates existing log entries. Third-party error details keep their original text.
 
@@ -26,7 +26,7 @@ Install Python 3.11 or later and open PowerShell in the project folder. The term
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
-py -3 -m pip install -r requirements.txt
+py -3 -m pip install .
 py -3 academic_spider.py search "Attention Is All You Need"
 py -3 academic_spider.py history
 py -3 academic_spider.py history --rerun 1
@@ -100,11 +100,11 @@ Anonymous OpenAlex requests share a daily budget for the public IP address. If y
 
 ## Tests
 
-Use `ScholarSpider.exe` or `academic_spider.py` from the project root. Build and verification scripts live in `scripts/`, sample configuration in `configs/`, and Windows launcher sources in `launcher/windows/`. The web assets live in `web/`. Both interfaces use the ranking and deduplication code in `spider/search/`. [Architecture](docs/architecture.md)
+Use `ScholarSpider.exe` or `academic_spider.py` from the project root. Build and verification scripts live in `scripts/`, sample configuration in `configs/`, and Windows launcher sources in `launcher/windows/`. The web assets live in `web/`. Both interfaces use the ranking and deduplication code in `spider/search/`. [Architecture](architecture.md)
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
-py -3 -m pip install -r requirements-dev.txt
+py -3 -m pip install ".[dev]"
 .\scripts\run-tests.ps1
 ```
 
@@ -132,7 +132,7 @@ Cases are in `probes/search_quality_cases.json`. Reports are written to `archive
 | `OPENALEX_MAILTO` | Contact email for OpenAlex requests. |
 | `ADS_API_TOKEN` | API token for NASA ADS. |
 
-To use a TOML configuration for batch searches, make your own `spider.toml` from the example and add `--config spider.toml` to the command. [Example configuration](configs/spider.example.toml)
+To use a TOML configuration for batch searches, make your own `spider.toml` from the example and add `--config spider.toml` to the command. [Example configuration](../configs/spider.example.toml)
 
 ## Access and privacy
 
@@ -142,4 +142,4 @@ To use a TOML configuration for batch searches, make your own `spider.toml` from
 
 ## License
 
-MIT. [License text](LICENSE)
+MIT. [License text](../LICENSE)

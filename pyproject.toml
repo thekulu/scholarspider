@@ -45,9 +45,9 @@ scholarspider-web = "web.server:main"
 Homepage = "https://github.com/thekulu/scholarspider"
 
 [tool.setuptools]
-# 扁平布局：两个顶层模块 + 两个包。不写 packages 的话 setuptools 的自动发现
+# 扁平布局：一个终端入口和两个包。不写 packages 的话 setuptools 的自动发现
 # 会把 probes/ 和 tests/ 一起收进去（它们都在根下）。
-py-modules = ["academic_spider", "spider_index"]
+py-modules = ["academic_spider"]
 
 [tool.setuptools.packages.find]
 # web 必须一起装：不装的话 `pip install` 到的只有命令行，界面没了——
@@ -66,6 +66,9 @@ testpaths = ["tests"]
 # marker: they need a real Edge, and skipping them must be the default so a
 # plain `pytest` is fast.  run-tests.ps1 -WithBrowser sets the variable.
 addopts = "-ra"
+
+[tool.coverage.run]
+data_file = "out/tests/.coverage"
 
 [tool.ruff]
 line-length = 100
@@ -98,11 +101,11 @@ ignore = [
 # 与 ruff 的 target-version 和实测环境保持一致。这里曾经写 "3.11"，
 # 而 ruff 写 py313、跑的也是 3.13——三个说法里至少有一个是旧的。
 python_version = "3.13"
-files = ["spider_index.py"]
+files = ["spider/index.py"]
 # Only the index module is checked in full.  academic_spider.py drives Selenium
 # and hand-written DOM scripts, where most of the surface is `Any` by nature;
 # demanding annotations there would produce hundreds of findings that say
-# nothing about correctness.  spider_index.py is self-contained, no such excuse.
+# nothing about correctness.  The index module can be checked independently.
 warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true

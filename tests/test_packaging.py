@@ -3,7 +3,6 @@
 这一层测的不是功能，是**两份声明是否还说同一件事**。这类错误不会让任何一次抓取
 失败，只会让装出来的人和写代码的人看到不一样的项目：
 
-- `requirements.txt` 与 `pyproject.toml` 的依赖列表漂移 → 从 PyPI 装的人缺库；
 - 版本号写两处 → 包装的是 0.2.0、`--version` 说 0.1.0；
 - `web/static` 没进 wheel → 装好的 `scholarspider-web` 起得来但页面 404。
 """
@@ -16,6 +15,7 @@ from patch_helpers import patched
 
 import academic_spider as spider
 import web.server as web
+from spider import index
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -26,20 +26,6 @@ def _pyproject() -> dict:
 
 
 class MetadataTests(unittest.TestCase):
-    def test_requirements_and_pyproject_declare_the_same_dependencies(self):
-        # 两份清单写两个地方，迟早会漂。漂了的表现是「本地能跑、装完缺库」，
-        # 而且缺的那次往往发生在别人机器上。
-        declared = set()
-        for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
-            line = line.split("#", 1)[0].strip()
-            if line and not line.startswith("-"):
-                declared.add(line)
-
-        project = set(_pyproject()["project"]["dependencies"])
-        self.assertEqual(project, declared,
-                         f"只在一处: pyproject={project - declared} "
-                         f"requirements={declared - project}")
-
     def test_the_version_lives_in_exactly_one_place(self):
         config = _pyproject()
         self.assertEqual(config["project"]["dynamic"], ["version"])
@@ -67,7 +53,7 @@ class MetadataTests(unittest.TestCase):
         self.assertIn("web*", include)
         modules = _pyproject()["tool"]["setuptools"]["py-modules"]
         self.assertIn("academic_spider", modules)
-        self.assertIn("spider_index", modules)
+        self.assertIs(spider.spider_index, index)
         data = _pyproject()["tool"]["setuptools"]["package-data"]
         self.assertIn("static/js/*", data["web"])
 

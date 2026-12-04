@@ -25,6 +25,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: pyproject.toml
       # The front-end checks (module graph + pure-function unit tests) run inside
       # the Python suite and skip themselves if node is missing.  Pin it so they
       # actually run instead of silently skipping.
@@ -32,7 +33,7 @@ jobs:
         with:
           node-version: "20"
       - name: 安装依赖
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install ".[dev]"
       - name: lint
         run: python -m ruff check .
       - name: 类型检查
@@ -54,8 +55,7 @@ jobs:
           python-version: "3.13.14"
           cache: pip
           cache-dependency-path: |
-            requirements-dev.txt
-            requirements.txt
+            pyproject.toml
             launcher/windows/requirements.lock
       - name: 使用锁定依赖构建 Windows 启动器
         shell: pwsh
@@ -67,7 +67,7 @@ jobs:
         with:
           node-version: "20"
       - name: 安装依赖
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install ".[dev]"
       - name: 跑完整套件
         shell: pwsh
         env:
@@ -83,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: 构建镜像
-        run: docker build -t scholarspider:ci .
+        run: docker build -f tests/docker/Dockerfile -t scholarspider:ci .
       - name: 完整套件
         run: |
           docker run --rm -e SPIDER_BROWSER_TESTS=1 scholarspider:ci \

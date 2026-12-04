@@ -41,7 +41,8 @@ class FacadeReexportTests(unittest.TestCase):
         return names
 
     def test_every_name_moved_into_the_package_is_still_on_the_entry_point(self):
-        modules = sorted(p for p in self.PACKAGE.glob("*.py") if p.name != "__init__.py")
+        # The SQLite index has always been exposed as a module, via spider_index.
+        modules = sorted(p for p in self.PACKAGE.glob("*.py") if p.name not in {"__init__.py", "index.py"})
         self.assertTrue(modules, "spider/ 里应当有模块")
         missing = {}
         for module in modules:

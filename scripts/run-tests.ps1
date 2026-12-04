@@ -17,7 +17,7 @@
     只显示最后几行。
 
 .PARAMETER Coverage
-    附带覆盖率报告（需要 pytest-cov：pip install -r requirements-dev.txt）。
+    附带覆盖率报告（安装开发依赖：pip install ".[dev]"）。
 
 .EXAMPLE
     pwsh -File scripts/run-tests.ps1
@@ -59,7 +59,7 @@ try {
         # moves when you add a diagnostic script and says nothing about the
         # code that ships.
         $pytestArgs += @(
-            '--cov=academic_spider', '--cov=spider', '--cov=spider_index', '--cov=web.server',
+            '--cov=academic_spider', '--cov=spider', '--cov=web.server',
             '--cov-report=term-missing:skip-covered'
         )
     }

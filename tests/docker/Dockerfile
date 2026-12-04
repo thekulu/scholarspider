@@ -12,7 +12,7 @@
 # 而镜像源里可能只有别的 tag。覆盖它就能在拉不到默认镜像的机器上把整条构建链
 # 验一遍：
 #
-#     docker build --build-arg PYTHON_IMAGE=python:latest -t scholarspider .
+#     docker build -f tests/docker/Dockerfile --build-arg PYTHON_IMAGE=python:latest -t scholarspider .
 #
 # 覆盖只是权宜之计：默认的 python:3.13-slim 才是要发布的那份。
 ARG PYTHON_IMAGE=python:3.13-slim
@@ -42,21 +42,13 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# 依赖单独一层：改代码不必重装依赖。
-COPY requirements.txt requirements-dev.txt ./
-RUN python -m pip install --no-cache-dir -r requirements-dev.txt
-
 COPY pyproject.toml README.md LICENSE ./
-COPY academic_spider.py spider_index.py ./
+COPY academic_spider.py ./
 COPY spider/ ./spider/
 COPY web/ ./web/
 COPY tests/ ./tests/
 
-# 装项目自己。**这一步不能省**：`pip install -r requirements.txt` 只装依赖，
-# 而 `scholarspider` / `scholarspider-web` 两个命令是安装本项目时才生成的。
-# 少了它，镜像构建成功、CMD 却报 "scholarspider: not found"——实测踩过。
-# --no-deps 是因为依赖已经按 requirements 装好了，这里只装包本身，快且不动依赖层。
-RUN python -m pip install --no-cache-dir --no-deps .
+RUN python -m pip install --no-cache-dir ".[dev]"
 
 # 非 root 用户。Chromium/Edge 的沙箱在 root 下会被拒绝，而在爬虫里常驻
 # --no-sandbox 是把全平台的隔离降到迁就一个容器——两者相比，建个普通用户更划算。
