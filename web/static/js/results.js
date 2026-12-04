@@ -81,6 +81,7 @@ export function searchYears() {
 export function resetResults(years = ["", ""]) {
   state.results = null;
   clearFilters($("result-language").value);
+  $("filter-toggle").setAttribute("aria-expanded", "false");
   $("result-year-from").value = years[0];
   $("result-year-to").value = years[1];
   renderResults();
@@ -126,7 +127,11 @@ export function renderResults() {
   clear(host);
   const data = state.results;
   const allRows = data?.rows || [];
-  $("result-filters").hidden = !allRows.length && !state.searchMeta?.years?.some(Boolean);
+  $("search-results-section").classList.toggle("has-results", Boolean(data));
+  $("result-sort").hidden = !allRows.length;
+  $("result-export").hidden = !data;
+  if (!data) $("result-export").open = false;
+  renderFilterSummary();
   setDisabled($("export-btn"), true);
   updateExportRecordButton();
   const count = $("filter-count");
@@ -142,6 +147,32 @@ export function renderResults() {
     render(host, emptyState(t("没有符合筛选的条目"), t("换个筛选条件，或者清空筛选框。")));
   }
   if (rows.length) host.append(rowsGroup(rows));
+}
+
+function renderFilterSummary() {
+  const language = $("result-language");
+  const query = $("quick-filter").value.trim();
+  const [from, to] = searchYears();
+  let years = "";
+  if (from && to) years = from === to ? from : `${from}–${to}`;
+  else if (from) years = t("{0} 年起", from);
+  else if (to) years = t("截至 {0} 年", to);
+  const summary = [
+    language.value ? language.selectedOptions[0].textContent : "",
+    years,
+    $("only-oa").checked ? t("仅看有 PDF") : "",
+    query ? `“${query}”` : "",
+  ].filter(Boolean).join(" · ");
+  const node = $("filter-summary");
+  node.textContent = summary;
+  node.title = summary;
+}
+
+export function focusResultFilter() {
+  $("filter-toggle").setAttribute("aria-expanded", "true");
+  const input = $("quick-filter");
+  input.focus();
+  input.select();
 }
 
 function emptyState(title, text) {
@@ -165,9 +196,9 @@ function paperUrl(value) {
   }
 }
 
-function openPdf(url) {
-  const target = paperUrl(url);
-  if (target) window.open(target, "_blank", "noopener");
+function doiUrl(doi) {
+  const identifier = String(doi).trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, "");
+  return `https://doi.org/${identifier}`;
 }
 
 function rowLanguage(row) {
@@ -185,6 +216,14 @@ function rowLanguage(row) {
 }
 
 const VENUE_SITE_LABELS = {
+  "openalex": "OpenAlex",
+  "crossref": "Crossref",
+  "arxiv": "arXiv",
+  "pubmed": "PubMed",
+  "semantic-scholar": "Semantic Scholar",
+  "cnki": "知网",
+  "wanfang": "万方",
+  "cqvip": "维普",
   "venue:nature": "Nature",
   "venue:science": "Science",
   "venue:cell": "Cell",
@@ -273,6 +312,7 @@ export function openPaperDetail(row) {
     authorList(row),
     row.venue,
     yearOf(row.date),
+    siteLabel(row.site || ""),
     typeLabel(row.type),
     row.citation_count === null || row.citation_count === undefined
       ? "" : t("{0} 次被引", Number(row.citation_count) || 0),
@@ -287,12 +327,10 @@ export function openPaperDetail(row) {
     body.append(el("p", { class: "paper-abstract", text: row.abstract }));
   }
 
-  const comparableDoi = (value) => normalise(value)
-    .replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/, "");
   body.append(el("h4", { class: "paper-subhead", text: t("全文与来源") }));
   const links = [];
   if (row.pdf_url) links.push(["PDF", row.pdf_url]);
-  if (row.doi) links.push(["DOI", `https://doi.org/${comparableDoi(row.doi)}`]);
+  if (row.doi) links.push(["DOI", doiUrl(row.doi)]);
   if (row.url) links.push([t("原文"), String(row.url)]);
   const seen = new Set();
   const list = el("div", { class: "paper-links" });
@@ -320,48 +358,39 @@ function rowsGroup(rows) {
   const pageCount = Math.ceil(rows.length / PAGE_SIZE);
   resultPage = Math.min(resultPage, pageCount - 1);
   const shown = rows.slice(resultPage * PAGE_SIZE, (resultPage + 1) * PAGE_SIZE);
-  const wrap = el("div", { style: "overflow-x:auto" });
-  const table = el("table", { class: "row-table topic-results", role: "table" });
-  render(table, html`
-    <thead role="rowgroup"><tr role="row">
-      <th scope="col" role="columnheader">${t("标题")}</th>
-      <th scope="col" role="columnheader">${t("来源")}</th>
-      <th scope="col" role="columnheader">${t("年份")}</th>
-      <th scope="col" role="columnheader">${t("被引")}</th>
-      <th scope="col" role="columnheader" aria-label="${t("操作")}"></th>
-    </tr></thead>
-    <tbody role="rowgroup">${shown.map((row) => html`
-      <tr role="row">
-        <td role="cell" class="row-title" title="${row.title || ""}">
-          <span class="row-title-text">${row.title || t("（无标题）")}</span>
-          ${row.abstract ? html`<span class="row-abstract">${row.abstract}</span>` : null}
-        </td>
-        <td role="cell" class="mono small">
-          <span class="access-tag ${row.pdf_url ? "ok" : ((row.doi || row.url) ? "sub" : "meta")}"
-                title="${row.pdf_url ? t("可直接打开开放全文") : t("来源可能需要机构登录或订阅")}">${accessLabel(row)}</span>
-          ${siteLabel(row.site || "")}
-          ${row.venue ? html`<span class="row-venue" title="${row.venue}">${row.venue}</span>` : null}
-        </td>
-        <td role="cell" class="num"><span class="compact-label" aria-hidden="true">${t("年份")}</span> ${yearOf(row.date)}</td>
-        <td role="cell" class="num"><span class="compact-label" aria-hidden="true">${t("被引")}</span> ${row.citation_count ?? "—"}</td>
-        <td role="cell"><span class="row-actions"></span></td>
-      </tr>`)}</tbody>
-  `);
-  wrap.append(table);
+  const wrap = document.createDocumentFragment();
+  const list = el("ul", { class: "result-list", role: "list" });
+  render(list, html`${shown.map((row) => {
+    const citation = row.citation_count == null ? "" :
+      t("{0} 次被引", Number(row.citation_count).toLocaleString(locale()));
+    const metadata = [authorList(row), row.venue || siteLabel(row.site || ""), yearOf(row.date), citation]
+      .filter(Boolean).join(" · ");
+    return html`
+      <li class="result-entry">
+        <div class="result-paper">
+          <h3><button type="button" class="result-paper-title">${row.title || t("（无标题）")}</button></h3>
+          ${metadata ? html`<p class="result-meta">${metadata}</p>` : null}
+          ${row.abstract ? html`<p class="row-abstract">${row.abstract}</p>` : null}
+        </div>
+        <div class="result-paper-actions"></div>
+      </li>`;
+  })}`);
+  wrap.append(list);
 
-  // 行内按钮要挂函数，模板里放不下，渲染完再补。
-  $$("tbody tr", table).forEach((tr, index) => {
+  $$(".result-entry", list).forEach((entry, index) => {
     const row = shown[index];
-    const actions = tr.querySelector(".row-actions");
-    if (row.pdf_url) {
-      const pdf = el("button", {
-        class: "btn primary small action-pdf",
-        text: t("下载 PDF"),
-        title: t("在新标签打开全文；浏览器的 PDF 阅读器可直接保存"),
-      });
-      pdf.addEventListener("click", () => openPdf(row.pdf_url));
-      actions.append(pdf);
-    }
+    const actions = entry.querySelector(".result-paper-actions");
+    entry.querySelector(".result-paper-title").addEventListener("click", () => openPaperDetail(row));
+    const pdf = paperUrl(row.pdf_url);
+    const original = paperUrl(row.url) || (row.doi ? paperUrl(doiUrl(row.doi)) : "");
+    if (pdf || original) actions.append(el("a", {
+      class: `btn subtle small ${pdf ? "action-pdf" : "action-original"}`,
+      href: pdf || original,
+      target: "_blank",
+      rel: "noopener",
+      text: pdf ? "PDF" : t("原文"),
+      title: pdf ? t("在新标签打开全文；浏览器的 PDF 阅读器可直接保存") : t("打开来源页面"),
+    }));
     actions.append(el("button", {
       class: "btn subtle small action-save",
       text: isSaved(row) ? t("已收藏") : t("收藏"),
@@ -379,20 +408,6 @@ function rowsGroup(rows) {
         button.setAttribute("aria-pressed", String(saved));
       },
     }));
-    actions.append(el("button", {
-      class: "btn subtle small action-detail",
-      text: t("详情"),
-      onclick: () => openPaperDetail(row),
-    }));
-    const original = row.url || (row.doi ? `https://doi.org/${String(row.doi).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")}` : "");
-    if (original) {
-      actions.append(el("button", {
-        class: "btn subtle small action-original",
-        text: t("原文"),
-        title: t("打开来源页面"),
-        onclick: () => openPdf(original),
-      }));
-    }
   });
 
   const node = wrap;
@@ -403,7 +418,9 @@ function rowsGroup(rows) {
       const button = el("button", { class: "btn subtle small", text: label, onclick: () => {
         resultPage = target;
         renderResults();
-        $("results").querySelector(".row-table")?.scrollIntoView({ block: "start" });
+        const first = $("results").querySelector(".result-paper-title");
+        first?.focus({ preventScroll: true });
+        $("results").querySelector(".result-list")?.scrollIntoView({ block: "start" });
       } });
       button.disabled = target < 0 || target >= pageCount;
       nav.append(button);
@@ -494,18 +511,15 @@ function exportSearchRecord() {
 
 export function wireResults(onYearChange) {
   fillYearOptions();
-  const sortButtons = $$("#sort-tabs button[data-sort]");
-  for (const button of sortButtons) {
-    button.addEventListener("click", () => {
-      resultSort = button.dataset.sort;
-      for (const option of sortButtons) {
-        option.classList.toggle("active", option === button);
-        option.setAttribute("aria-pressed", String(option === button));
-      }
-      resultPage = 0;
-      renderResults();
-    });
-  }
+  $("result-sort").addEventListener("change", (event) => {
+    resultSort = event.currentTarget.value;
+    resultPage = 0;
+    renderResults();
+  });
+  $("filter-toggle").addEventListener("click", (event) => {
+    const button = event.currentTarget;
+    button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+  });
   for (const id of ["quick-filter", "only-oa", "result-language",
                     "result-year-from", "result-year-to"]) {
     $(id).addEventListener(id === "quick-filter" ? "input" : "change", () => {

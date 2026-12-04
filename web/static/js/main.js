@@ -18,7 +18,7 @@ import {
 } from "./job.js";
 import {
   wireResults, resetResults, refreshSearchResults, openPaperDetail, renderResults,
-  defaultResultLanguage, searchYears, flushSearchResults, downloadText, exportRis,
+  defaultResultLanguage, searchYears, flushSearchResults, downloadText, exportRis, focusResultFilter,
 } from "./results.js";
 import { addNotice, clearNotices, formatFailure, renderNotices } from "./notices.js";
 import {
@@ -1001,11 +1001,7 @@ function wireClosePage() {
 }
 
 const SHORTCUTS = {
-  k: () => {
-    if ($("result-filters").hidden) return;
-    $("quick-filter").focus();
-    $("quick-filter").select();
-  },
+  k: focusResultFilter,
   l: () => {
     $("log").closest("details").open = true;
     $("log").focus();

@@ -60,6 +60,7 @@ def measure(driver, wait, url: str, case: dict) -> dict:
     wait.until(lambda page: page.find_elements(By.CSS_SELECTOR, "#result-year-from option"))
     button = driver.find_element(By.ID, "search-btn")
     if re.search(r"[\u3400-\u9fff]", case["query"]) and not re.search(r"[A-Za-z]", case["query"]):
+        driver.find_element(By.ID, "filter-toggle").click()
         Select(driver.find_element(By.ID, "result-language")).select_by_value("")
     if preset := case.get("preset"):
         driver.find_element(By.CSS_SELECTOR, "#preset-menu summary").click()
@@ -77,7 +78,7 @@ def measure(driver, wait, url: str, case: dict) -> dict:
 
     def finished(page):
         nonlocal first
-        if first is None and page.find_elements(By.CSS_SELECTOR, "#results .row-table"):
+        if first is None and page.find_elements(By.CSS_SELECTOR, "#results .result-entry"):
             first = round(time.monotonic() - start, 2)
         return button.is_enabled()
 

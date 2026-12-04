@@ -45,10 +45,10 @@ The command-line options below cover batch searches, browser sources, and file e
 
 1. Enter a research topic or paper title, such as `climate change adaptation` or `Attention Is All You Need`. You can also choose an example under **Help** to search immediately.
 2. Select **Search**. Results appear as sources respond.
-3. The English interface defaults to **English only** in the results. Select **All languages** to include papers in other languages. You can also filter by title, author, venue, abstract, year, or PDF availability.
-4. Select **Download PDF** when an open PDF is available. Use **Source** to visit the original record.
+3. The English interface defaults to **English only** in the results. Select **All languages** to include papers in other languages. On narrow screens, open **Filters** to see language, year, text and PDF options.
+4. Select a paper title to view its details. Use **PDF** to open an available copy or **Source** to visit the original record.
 5. Use **Save** beside a paper, then open **Library** in the upper-right corner. **Search history** beside it keeps the most recent sources and year range for each query. Choose an entry to search again with those settings.
-6. Use **Export RIS** to export the filtered list for Zotero. To keep a record of how you found the papers, choose **Export search record** to save the year range, source outcomes, and list of papers.
+6. Open **Export** in the results and choose **Export RIS** to save the filtered list for Zotero. Choose **Export search record** to save the year range, source outcomes and list of papers.
 
 Open **Actions** in the **Library** and choose **Export RIS** to export all saved papers. Before upgrading or moving to another computer, use the same menu to back up your library and history, then restore the backup in the new project. Restore adds missing entries and keeps the tags and notes of existing entries.
 

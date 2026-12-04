@@ -125,7 +125,7 @@ def run(driver, port: int) -> None:
     topic.clear()
 
     check("初始状态结果区是空的",
-          not driver.find_elements(By.CSS_SELECTOR, "#results .row-table"))
+          not driver.find_elements(By.CSS_SELECTOR, "#results .result-entry"))
 
     legal = driver.find_element(By.ID, "legal")
     driver.find_element(By.CSS_SELECTOR, "[data-legal='compliance']").click()
@@ -176,8 +176,9 @@ def run(driver, port: int) -> None:
             check("历史记录关闭按钮位于标题栏右上角", driver.execute_script("""
               const title = document.getElementById("history-title").getBoundingClientRect();
               const close = document.getElementById("history-close").getBoundingClientRect();
-              const header = document.querySelector("#search-history header").getBoundingClientRect();
-              return title.right < close.left && Math.abs(close.right - header.right) < 1
+              const header = document.querySelector("#search-history header");
+              const rightEdge = header.getBoundingClientRect().right - parseFloat(getComputedStyle(header).paddingRight);
+              return title.right < close.left && Math.abs(close.right - rightEdge) < 1
                   && close.top < title.bottom && close.bottom > title.top;
             """))
             driver.find_element(By.ID, "history-close").click()

@@ -67,9 +67,8 @@
 
 <section class="search-hero">
   <div class="hero-inner">
-    <p class="eyebrow">Scholar search</p>
     <h1>从一个研究问题开始</h1>
-    <p class="search-sub">中英文直接输入。可先选学科包，再勾选上方跨学科来源或下方学科专属来源。结果边搜边显示。</p>
+    <p class="search-sub">支持中英文检索。可按学科选择来源。</p>
     <div class="search-box">
       <div class="search-input-wrap">
         <input type="text" id="topic" placeholder="输入研究主题、论文标题或 DOI"
@@ -187,29 +186,37 @@
   <section aria-labelledby="current-query" class="search-results" id="search-results-section">
     <header class="results-top">
       <div class="results-title">
-        <p class="eyebrow">结果</p>
         <h2 id="current-query">搜索结果</h2>
         <p class="search-status" id="search-status" role="status"></p>
+        <p class="hint filter-count" id="filter-count" role="status"></p>
       </div>
       <div class="result-tools" id="result-tools">
-        <div class="sort-tabs" id="sort-tabs" role="group" aria-label="排序">
-          <button type="button" data-sort="relevance" class="active" aria-pressed="true">综合</button>
-          <button type="button" data-sort="date" aria-pressed="false">最新</button>
-          <button type="button" data-sort="cited" aria-pressed="false">高被引</button>
-        </div>
+        <select id="result-sort" aria-label="排序" hidden>
+          <option value="relevance">综合</option>
+          <option value="date">最新</option>
+          <option value="cited">高被引</option>
+        </select>
+        <button class="btn subtle small filter-toggle" id="filter-toggle" type="button"
+                aria-expanded="false" aria-controls="result-filters">结果筛选</button>
+        <details class="dropdown" id="result-export" hidden>
+          <summary class="btn subtle small">导出</summary>
+          <div class="dropdown-panel">
+            <button type="button" id="export-btn" disabled>导出 RIS</button>
+            <button type="button" id="export-record" disabled>导出检索记录</button>
+          </div>
+        </details>
+      </div>
+    </header>
+    <p class="filter-summary" id="filter-summary"></p>
+    <div class="results-filterbar" id="result-filters">
+      <input type="search" id="quick-filter" placeholder="筛选标题、作者、期刊或摘要"
+             autocomplete="off" aria-label="筛选当前结果">
+      <div class="filter-fields">
         <select id="result-language" aria-label="文献语言">
           <option value="">全部语言</option>
           <option value="zh">仅中文</option>
           <option value="en">仅英文</option>
         </select>
-        <button type="button" class="btn subtle small" id="export-btn" disabled>导出 RIS</button>
-        <button type="button" class="btn subtle small" id="export-record" disabled>导出检索记录</button>
-      </div>
-    </header>
-    <div class="results-filterbar" id="result-filters" hidden>
-      <input type="search" id="quick-filter" placeholder="筛选标题、作者、期刊或摘要"
-             autocomplete="off" aria-label="筛选当前结果">
-      <div class="filter-fields">
         <select id="result-year-from" aria-label="起始年份"></select>
         <span class="filter-dash" aria-hidden="true">–</span>
         <select id="result-year-to" aria-label="结束年份"></select>
@@ -217,7 +224,6 @@
         <button type="button" class="btn subtle small" id="reset-filters">重置筛选</button>
       </div>
     </div>
-    <p class="hint filter-count" id="filter-count" role="status"></p>
     <div class="results" id="results"></div>
   </section>
 </main>
@@ -225,7 +231,7 @@
 <!-- 教程：Web-only 版本的完整使用说明。 -->
 <dialog class="modal help" id="help" aria-labelledby="help-title">
   <div class="modal-card help-card">
-    <header class="help-header">
+    <header class="legal-head help-header">
       <h3 id="help-title" tabindex="-1" autofocus>怎么用</h3>
       <button class="icon-btn" id="help-close" type="button" aria-label="关闭帮助">✕</button>
     </header>
@@ -262,9 +268,9 @@
       <section class="help-page" aria-labelledby="help-topic-3" hidden>
         <h4 id="help-topic-3" tabindex="-1">筛选结果与获取全文</h4>
         <p>各来源陆续返回，重复记录会合并。「综合」优先显示更符合主题的论文，也可以切换到「最新」或「高被引」。</p>
-        <p>英文界面默认显示英文文献，中文界面默认显示全部语言。中文检索词在英文界面显示结果较少时，先将结果区的语言切换为「全部语言」。</p>
+        <p>英文界面默认显示英文文献，中文界面默认显示全部语言。要查看其他语言的论文，在结果筛选区选择「全部语言」。窄屏下先点「结果筛选」展开。</p>
         <p>用筛选框匹配标题、作者、期刊或摘要。设定起止年份会重新查询支持年份限制的来源，并筛选结果。清空条件可点「重置筛选」。</p>
-        <p>点论文标题打开详情，查看摘要、来源和可用全文渠道。点「下载 PDF」打开开放全文，再用浏览器的 PDF 阅读器保存。需要查出版方页面时点「原文」。只想查看有 PDF 链接的论文，可勾选「仅看有 PDF」。</p>
+        <p>点论文标题打开详情，查看摘要和全文渠道。点「PDF」打开开放全文，再用浏览器的 PDF 阅读器保存。点「原文」可访问来源页。勾选「仅看有 PDF」可筛出有 PDF 链接的论文。</p>
       </section>
       <section class="help-page" aria-labelledby="help-topic-4" hidden>
         <h4 id="help-topic-4" tabindex="-1">收藏与历史记录</h4>
@@ -275,9 +281,9 @@
       </section>
       <section class="help-page" aria-labelledby="help-topic-5" hidden>
         <h4 id="help-topic-5" tabindex="-1">导出论文与检索记录</h4>
-        <p>在结果区点「导出 RIS」可导出当前筛选后的论文，排序也会随结果保留。要导出所有已收藏的论文，请打开收藏夹的「操作」菜单并点「导出 RIS」。</p>
+        <p>打开结果区的「导出」菜单，点「导出 RIS」保存当前筛选后的论文，文件保留当前结果顺序。要导出全部收藏，可在收藏夹的「操作」菜单选择「导出 RIS」。</p>
         <p>在 Zotero 中选择「文件 → 导入」，选中下载的 .ris 文件即可导入书目信息。</p>
-        <p>检索结束后，点「导出检索记录」可保存 .search.json。该文件记录检索词、时间、年份、筛选、排序、各来源的状态和错误，以及当前筛选后的论文清单。要留档同一批论文，请在同一筛选条件下导出 RIS 和检索记录。</p>
+        <p>检索结束后，在「导出」菜单点「导出检索记录」保存 .search.json。文件包含检索词、时间、年份、筛选、排序、各来源的状态和错误，以及当前筛选后的论文清单。请在同一筛选条件下导出 RIS 和检索记录，留档同一批论文。</p>
       </section>
       <section class="help-page" aria-labelledby="help-topic-6" hidden>
         <h4 id="help-topic-6" tabindex="-1">排查空结果与来源异常</h4>
@@ -376,7 +382,7 @@
 </dialog>
 
 <dialog class="modal" id="search-history" aria-labelledby="history-title">
-  <div class="modal-card help-card">
+  <div class="modal-card library-card">
     <header class="legal-head">
       <h3 id="history-title">历史记录</h3>
       <button type="button" class="icon-btn" id="history-close" aria-label="关闭历史记录">✕</button>
