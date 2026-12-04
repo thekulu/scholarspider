@@ -1825,6 +1825,20 @@ body {
 .dropdown-panel button[aria-pressed]::after { content: "✓"; visibility: hidden; }
 .dropdown-panel button[aria-pressed="true"]::after { visibility: visible; }
 .dropdown-panel button:disabled { opacity: .45; cursor: default; }
+.dropdown[name="display-setting"] > summary {
+  min-inline-size: 6rem;
+  justify-content: space-between;
+}
+.dropdown[name="display-setting"] > .dropdown-panel {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 4px;
+}
+.dropdown[name="display-setting"] .dropdown-panel button {
+  min-inline-size: 0;
+  padding-inline: 5px;
+  gap: 4px;
+}
 .help-navigation select {
   min-height: 2rem;
   padding: 4px 8px;
@@ -1833,9 +1847,8 @@ body {
   border-radius: var(--r-sm);
 }
 @media (max-width: 560px) {
-  .topbar-status { position: relative; width: 100%; gap: 6px; }
+  .topbar-status { width: 100%; gap: 6px; }
   .topbar-status .btn { padding-inline: 9px; }
-  .topbar-status > .dropdown { position: static; }
 }
 .source-divider {
   width: 1px;

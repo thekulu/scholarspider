@@ -24,7 +24,15 @@ def check(name: str, condition: bool, detail: str = "") -> None:
 
 
 def choose_display_option(driver, menu_id: str, value: str) -> None:
-    driver.find_element(By.CSS_SELECTOR, f"#{menu_id} summary").click()
+    trigger = driver.find_element(By.CSS_SELECTOR, f"#{menu_id} summary")
+    trigger.click()
+    check(f"{menu_id} 展开后与按钮等宽", driver.execute_script("""
+      const trigger = arguments[0].getBoundingClientRect();
+      const panel = arguments[0].parentElement.querySelector(".dropdown-panel");
+      const box = panel.getBoundingClientRect();
+      return Math.abs(box.left - trigger.left) < 1 && Math.abs(box.right - trigger.right) < 1
+        && [...panel.querySelectorAll("button")].every(button => button.scrollWidth <= button.clientWidth);
+    """, trigger))
     driver.find_element(By.CSS_SELECTOR, f"#{menu_id} button[value='{value}']").click()
 
 
@@ -226,6 +234,8 @@ def run(driver, port: int) -> None:
     check_source_layout(driver)
 
     driver.set_window_size(400, 700)
+    choose_display_option(driver, "ui-text-size", "extra-large")
+    choose_display_option(driver, "ui-language", "en")
     choose_display_option(driver, "ui-text-size", "extra-large")
     help_btn.click()
     WebDriverWait(driver, 5).until(lambda d: d.find_element(By.ID, "help-next").is_displayed())
