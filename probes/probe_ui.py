@@ -161,6 +161,18 @@ def run(driver, port: int) -> None:
         check(f"{button} 可以打开", modal.get_dom_attribute("open") is not None)
         check(f"{dialog} 内的焦点可用",
               driver.execute_script("return arguments[0].contains(document.activeElement)", modal))
+        if dialog == "search-history":
+            check("历史记录关闭按钮位于标题栏右上角", driver.execute_script("""
+              const title = document.getElementById("history-title").getBoundingClientRect();
+              const close = document.getElementById("history-close").getBoundingClientRect();
+              const header = document.querySelector("#search-history header").getBoundingClientRect();
+              return title.right < close.left && Math.abs(close.right - header.right) < 1
+                  && close.top < title.bottom && close.bottom > title.top;
+            """))
+            driver.find_element(By.ID, "history-close").click()
+            check("点右上角关闭历史记录", modal.get_dom_attribute("open") is None)
+            trigger.click()
+            WebDriverWait(driver, 5).until(lambda _: modal.get_dom_attribute("open") is not None)
         body.send_keys(Keys.ESCAPE)
         WebDriverWait(driver, 5).until(lambda _: modal.get_dom_attribute("open") is None)
         check(f"Esc 可以关闭 {dialog}", modal.get_dom_attribute("open") is None)
