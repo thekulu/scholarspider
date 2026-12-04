@@ -2282,7 +2282,7 @@ def main(argv=None):
     parser.add_argument("--probe-sites", action="store_true",
                         help=console_text("只加载每个站点并统计它提供了哪些控件（搜索/排序/筛选），不抓取"))
     parser.add_argument("--config", metavar="FILE", default="",
-                        help=console_text("从 TOML 文件读取默认值。命令行参数优先。见 docs/spider.example.toml"))
+                        help=console_text("从 TOML 文件读取默认值。命令行参数优先。"))
     parser.add_argument("--browser-only", action="store_true",
                         help=console_text("禁用 arXiv/PubMed/Semantic Scholar API，强制使用浏览器"))
     parser.add_argument("--no-pdf", action="store_true")

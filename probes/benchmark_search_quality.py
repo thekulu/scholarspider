@@ -203,7 +203,7 @@ def main() -> int:
         parser.error(f"未知样例 {', '.join(sorted(set(args.case) - case_ids))}")
     cases = [case for case in all_cases if not args.case or case["id"] in args.case]
     stamp = datetime.now().astimezone()
-    output = args.output or ROOT / "archive" / "runs" / "search-quality" / (
+    output = args.output or ROOT / "out" / "tests" / "search-quality" / (
         stamp.strftime("%Y%m%d-%H%M%S-%f") + ".json"
     )
     output.parent.mkdir(parents=True, exist_ok=True)

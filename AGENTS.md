@@ -13,7 +13,7 @@
 
 - 根目录的 `ScholarSpider.exe` 提供双击启动。`scholarspider` 和 `py -3 -m spider.academic_spider` 都运行 `spider/academic_spider.py`。构建及验收脚本在 `scripts/`，启动器源码在 `launcher/windows/`。
 - `web/` 提供本地 HTTP 和静态页面。网页与终端 `search` 共用公开元数据检索，使用 `spider/search/` 的排序与去重。
-- `probes/` 保持在根目录下。当前保留界面验收、检索质量基准和样例。历史脚本和旧证据归档至 `archive/`，运行报告放 `archive/runs/`，页面转储放 `archive/probe_data/`。有歧义的文件优先归档。
+- `probes/` 保留界面验收、检索质量基准和样例。检索基准报告写入 `out/tests/search-quality/`。
 - 程序的失败转储走 `debug_dump`，写入 `out/debug/`。用户结果、收藏、历史及浏览器配置属于本地数据。
 
 ## 检索和全文

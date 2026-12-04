@@ -18,7 +18,7 @@ ENGLISH = {
     '任务结束时关闭可见浏览器': 'Close the visible browser at the end of the run',
     '显示浏览器；默认无头运行': 'Show the browser window. Runs are headless by default.',
     '禁用 arXiv/PubMed/Semantic Scholar API，强制使用浏览器': 'Use a browser instead of the arXiv, PubMed, and Semantic Scholar APIs',
-    '从 TOML 文件读取默认值。命令行参数优先。见 docs/spider.example.toml': 'Load defaults from TOML. Command-line options take priority. See docs/spider.example.toml.',
+    '从 TOML 文件读取默认值。命令行参数优先。': 'Load defaults from TOML. Command-line options take priority.',
     '只加载每个站点并统计它提供了哪些控件（搜索/排序/筛选），不抓取': 'Inspect search, sort, and filter controls without running a search',
     '配合 --index：回退站点按历史成功率排序，而不是固定顺序': 'With --index, prioritize fallback sources by past success',
     '运行结束后顺着已收集论文的参考文献，再多下 N 篇开放获取全文（走 OpenAlex）': 'Download up to N additional open-access papers cited by the results through OpenAlex',

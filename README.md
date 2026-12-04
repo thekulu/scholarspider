@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/readme-banner.png" width="100%" alt="ScholarSpider and a preview of its paper search interface">
+<img src="web/static/readme-banner.png" width="100%" alt="ScholarSpider and a preview of its paper search interface">
 
 # ScholarSpider
 
@@ -127,9 +127,14 @@ Once installed, you can also run `scholarspider search "Attention Is All You Nee
 | `OPENALEX_MAILTO` | OpenAlex 联系邮箱 · Contact email for OpenAlex |
 | `ADS_API_TOKEN` | NASA ADS 接口令牌 · NASA ADS API token |
 
-如需批量检索配置，可复制示例为 `spider.toml`，运行时加 `--config spider.toml`。
+如需保存批量检索的默认参数，可将下列内容存为 `spider.toml`，运行时加 `--config spider.toml`。
 
-For batch search defaults, copy the example to `spider.toml` and pass `--config spider.toml`. [配置示例 · Example configuration](docs/spider.example.toml)
+Save the following as `spider.toml` for batch search defaults and pass `--config spider.toml`.
+
+```toml
+sites = "arxiv,pubmed"
+limit = 5
+```
 
 ```powershell
 py -3 -m pip install ".[dev]"
@@ -139,7 +144,7 @@ py -3 -m pip install ".[dev]"
 
 在新检出的 Windows 目录运行启动器验收。运行检索质量基准前，先启动网页，再运行 `py -3 probes/benchmark_search_quality.py --port 8765 --check`。
 
-Run launcher verification in a fresh Windows checkout. Start the web app before running the benchmark with `py -3 probes/benchmark_search_quality.py --port 8765 --check`. [项目架构 · Architecture](docs/architecture.md) · [检索基准案例 · Benchmark cases](probes/search_quality_cases.json)
+Run launcher verification in a fresh Windows checkout. Start the web app before running the benchmark with `py -3 probes/benchmark_search_quality.py --port 8765 --check`. [检索基准案例 · Benchmark cases](probes/search_quality_cases.json)
 
 ScholarSpider 检索公开书目与开放获取链接，遵守来源的登录、验证和订阅要求。本地服务监听 `127.0.0.1`。
 
