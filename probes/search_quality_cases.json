@@ -27,6 +27,7 @@
           "10.48550/arxiv.1512.03385",
           "arxiv:1512.03385"
         ],
+        "maxRank": 10,
         "reason": "ResNet 的原始图像识别论文"
       }
     ]
@@ -68,6 +69,7 @@
           "10.48550/arxiv.1803.09015",
           "arxiv:1803.09015"
         ],
+        "maxRank": 10,
         "reason": "Callaway 与 Sant’Anna 的分组和时期处理效应方法"
       },
       {
@@ -76,6 +78,7 @@
           "10.1016/j.jeconom.2021.03.014",
           "10.3386/w25018"
         ],
+        "maxRank": 10,
         "reason": "Goodman-Bacon 关于处理时点不同时的双向固定效应分解"
       }
     ],
@@ -241,6 +244,45 @@
     ]
   },
   {
+    "id": "minimum-wage-misspelled",
+    "field": "劳动经济学",
+    "query": "minimun wages employement Card Krueger 1994",
+    "papers": [
+      {
+        "title": "Minimum Wages and Employment: A Case Study of the Fast-Food Industry in New Jersey and Pennsylvania",
+        "ids": ["10.3386/w4509", "10.2307/2118030"],
+        "maxRank": 10,
+        "reason": "Card 和 Krueger 的原始研究，含 NBER 工作论文版本"
+      }
+    ]
+  },
+  {
+    "id": "mixed-did",
+    "field": "计量经济学",
+    "query": "双重差分 DID 多期处理",
+    "papers": [
+      {
+        "title": "Difference-in-Differences with multiple time periods",
+        "ids": ["10.1016/j.jeconom.2020.12.001", "10.2139/ssrn.3148250", "arxiv:1803.09015"],
+        "maxRank": 10,
+        "reason": "多期处理下分组和时期处理效应的方法论文"
+      }
+    ]
+  },
+  {
+    "id": "tang-frontier-translation",
+    "field": "文学与翻译",
+    "query": "「唐代边塞诗」＋ 生态翻译学",
+    "papers": [
+      {
+        "title": "生态翻译学视角下中国古典诗歌英译的“三维转换”——以唐代边塞诗为例",
+        "ids": ["10.12677/ml.2020.84067"],
+        "maxRank": 10,
+        "reason": "论文同时研究唐代边塞诗和生态翻译学，Crossref 提供中文原题"
+      }
+    ]
+  },
+  {
     "id": "exact-doi",
     "field": "DOI 对照",
     "query": "10.1038/nature14539",
@@ -259,6 +301,7 @@
     "id": "empty",
     "field": "空结果对照",
     "query": "zzqxmv97nonexistent2203",
+    "sources": ["crossref"],
     "empty": true,
     "papers": []
   }

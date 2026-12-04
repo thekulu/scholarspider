@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import tempfile
 import threading
@@ -390,6 +391,35 @@ def check_search_workflow(driver, port, release_page):
     check("中文界面显示对应的来源失败提示", "Crossref 未完成" in find("#result-source-status").text)
 
 
+def download_collections_backup(driver, directory):
+    driver.execute_cdp_cmd("Page.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(directory)})
+    driver.find_element(By.ID, "library-btn").click()
+    wait = WebDriverWait(driver, 8)
+    wait.until(lambda page: page.find_element(By.ID, "library").get_dom_attribute("open") is not None)
+    driver.find_element(By.CSS_SELECTOR, "#library-actions summary").click()
+    driver.find_element(By.ID, "library-backup").click()
+    backup = directory / "scholarspider-backup.json"
+    wait.until(lambda _: backup.is_file())
+    data = json.loads(backup.read_text(encoding="utf-8"))
+    check("备份包含已收藏的论文和检索历史", data["library"][0]["row"]["title"] == "Employment survey"
+          and any(entry["query"] == "employment survey" for entry in data["searches"]))
+    return backup
+
+
+def check_collections_restore(driver, port, backup):
+    driver.get(f"http://127.0.0.1:{port}/")
+    wait = WebDriverWait(driver, 8)
+    wait.until(lambda page: page.find_element(By.ID, "library-btn").text.endswith("(0)"))
+    driver.find_element(By.ID, "library-btn").click()
+    wait.until(lambda page: page.find_element(By.ID, "library").get_dom_attribute("open") is not None)
+    driver.find_element(By.ID, "library-backup-file").send_keys(str(backup))
+    wait.until(lambda page: "Employment survey" in page.find_element(By.ID, "library").text)
+    driver.find_element(By.ID, "library-close").click()
+    driver.find_element(By.ID, "history-btn").click()
+    wait.until(lambda page: "employment survey" in page.find_element(By.ID, "search-history").text)
+    check("全新数据目录恢复备份后可查看收藏和检索历史", True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="界面行为探针")
     parser.add_argument("--port", type=int, default=8765)
@@ -406,9 +436,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         driver.set_window_size(1500, 950)
         if args.fixture:
-            with fixture_server() as (port, release_page):
-                run(driver, port)
-                check_search_workflow(driver, port, release_page)
+            with tempfile.TemporaryDirectory() as directory:
+                with fixture_server() as (port, release_page):
+                    run(driver, port)
+                    check_search_workflow(driver, port, release_page)
+                    backup = download_collections_backup(driver, Path(directory))
+                with fixture_server() as (port, _):
+                    check_collections_restore(driver, port, backup)
         else:
             run(driver, args.port)
         console = [entry for entry in driver.get_log("browser")

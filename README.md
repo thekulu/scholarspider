@@ -40,6 +40,8 @@ py -3 academic_spider.py library
 
 终端默认使用英文。需要中文时，在当前 PowerShell 运行 `$env:SCHOLARSPIDER_LANG = 'zh-CN'`。
 
+`search` 会显示失败或只返回部分结果的来源。正常零命中时退出码为 0。检索未完成且没有可显示的论文时退出码为 1。
+
 批量检索、浏览器来源和文件导出仍可通过下文的命令行参数使用。例如 `py -3 academic_spider.py --keyword "lung cancer" --sites pubmed --limit 5 --no-pdf` 会把书目写入 `papers/results.jsonl`。
 
 `run-summary.json` 记录每个站点和关键词的结果。正常零命中的 `count` 是 0，失败时是 `null`，错误原因见 `error`。所有任务失败时，终端退出码为 1。
@@ -135,6 +137,8 @@ py -3 probes/benchmark_search_quality.py --port 8765
 ```
 
 基准通过真实网页检索，用预先登记的 DOI、arXiv ID 或 PMID 匹配代表论文。报告记录合并后排名、前十中已知的重复版本，以及年份筛选前后的排名。前十命中率以样例指定论文为分母。可用 `--case staggered-did` 单独复跑一个样例。
+
+加上 `--check` 可验证样例指定的最高允许名次、DOI 精确命中和零命中。退出码 1 表示未达到预期。退出码 2 表示来源异常或运行中断导致至少一项无法判定。
 
 样例保存在 `probes/search_quality_cases.json`，报告写入 `archive/runs/search-quality/`。逐来源查看 `sourceCounts` 和 `sourceErrors`，便于复跑时判断网络或来源覆盖的变化。
 

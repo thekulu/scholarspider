@@ -37,6 +37,8 @@ Give `search` a topic, paper title, or DOI, or leave the query blank for a promp
 
 The terminal defaults to English. To use Chinese in the current PowerShell session, run `$env:SCHOLARSPIDER_LANG = 'zh-CN'`.
 
+`search` reports sources that failed or returned partial results. A completed search with no matches exits with code 0. An incomplete search with no papers to display exits with code 1.
+
 The command-line options below cover batch searches, browser sources, and file export. For example, `py -3 academic_spider.py --keyword "lung cancer" --sites pubmed --limit 5 --no-pdf` writes records to `papers/results.jsonl`.
 
 `run-summary.json` records the outcome for each source and keyword. A successful search with zero matches records `count: 0`. A failed search records `count: null` and an `error`. The command returns exit code 1 if every search fails.
@@ -114,6 +116,8 @@ py -3 probes/benchmark_search_quality.py --port 8765
 ```
 
 The benchmark uses the web interface and matches reference papers by DOI, arXiv ID, or PMID. It reports merged ranks, known duplicate versions among the first ten results, and ranks before and after year filtering. The top-ten hit rate uses the case's reference papers as its denominator. Use `--case staggered-did` to run a single case.
+
+Add `--check` to verify the rank limits set by individual cases, exact DOI matches, and zero-hit searches. Exit code 1 means a check failed. Exit code 2 means a source failure or interrupted run left a check inconclusive.
 
 Cases are in `probes/search_quality_cases.json`. Reports are written to `archive/runs/search-quality/`. Check `sourceCounts` and `sourceErrors` to compare source coverage and network errors across runs.
 

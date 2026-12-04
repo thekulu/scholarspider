@@ -1641,7 +1641,7 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
             if following_page is not None:
                 next_page = following_page
 
-    if not any(batches) and source_errors:
+    if source_errors and len(source_errors) == len(tasks) and not any(batches):
         raise TopicSearchError(Message(
             "；".join(f"{name}: {detail}" for name, detail in source_errors.items()),
             " | ".join(f"{name}: {detail}" for name, detail in source_errors_en.items()),

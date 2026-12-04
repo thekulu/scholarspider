@@ -1420,6 +1420,30 @@ class HttpRouteTests(unittest.TestCase):
             self.assertEqual(spider.main(["history"]), 0)
             self.assertIn("Web query", terminal.getvalue())
 
+    def test_terminal_history_replay_reads_individual_browser_source_outcomes(self):
+        from web import search_cli
+
+        entry = {"key": "history:研究", "query": "研究", "sources": [],
+                 "years": ["", ""], "browserSites": ["cnki", "wanfang"]}
+
+        def browser_run(command, *, check):
+            output = Path(command[command.index("--output") + 1])
+            (output / "run-summary.json").write_text(json.dumps({"outcomes": [
+                {"site": "wanfang", "query": "研究", "count": None, "error": "Fixture timeout"},
+                {"site": "cnki", "query": "研究", "count": 0, "error": ""},
+            ]}), encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.dict("os.environ", {"SCHOLARSPIDER_LANG": "en"}), mock.patch.object(
+                search_cli, "_history", return_value=[entry]), mock.patch.object(
+                search_cli, "update_collections"), mock.patch.object(
+                subprocess, "run", side_effect=browser_run), mock.patch(
+                "sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(search_cli.main(["history", "--rerun", "1"]), 1)
+        self.assertIn("Source wanfang failed", output.getvalue())
+        self.assertIn("Source cnki completed with no matches", output.getvalue())
+        self.assertIn("Search incomplete", output.getvalue())
+
     def test_terminal_search_applies_year_range_and_reports_partial(self):
         from web import search_cli
 
@@ -1443,6 +1467,32 @@ class HttpRouteTests(unittest.TestCase):
         self.assertIn("Published in range", output.getvalue())
         self.assertNotIn("Online first only", output.getvalue())
         self.assertIn("returned partial results", output.getvalue())
+
+    def test_terminal_doi_distinguishes_an_incomplete_search_from_no_matches(self):
+        from web import search_cli
+
+        cases = (
+            (set(), 0, ("DOI not found",), False),
+            ({"openalex"}, 1, ("Source crossref completed with no matches",
+                              "Source openalex failed", "Search incomplete"), True),
+            ({"openalex", "crossref"}, 1, ("Search incomplete",), True),
+        )
+        for unavailable, expected, messages, incomplete in cases:
+            with self.subTest(unavailable=unavailable):
+                def lookup(doi, source):
+                    if source in unavailable:
+                        raise TimeoutError("fixture timeout")
+                    return []
+
+                with mock.patch.dict("os.environ", {"SCHOLARSPIDER_LANG": "en"}), mock.patch.object(
+                    web, "_doi_topic_rows", side_effect=lookup,
+                ), mock.patch.object(web, "_topic_pause"), mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                    status = search_cli.main(["search", "10.1234/fixture", "--sites", "openalex,crossref"])
+                self.assertEqual(status, expected)
+                for message in messages:
+                    self.assertIn(message, output.getvalue())
+                if incomplete:
+                    self.assertNotIn("DOI not found", output.getvalue())
 
     def test_topic_search_openalex_page_is_opt_in_and_validated(self):
         with mock.patch.object(web, "topic_search", return_value={"next_page": 2}) as search:

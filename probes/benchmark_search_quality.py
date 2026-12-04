@@ -59,12 +59,18 @@ def measure(driver, wait, url: str, case: dict) -> dict:
     driver.get(url)
     wait.until(lambda page: page.find_elements(By.CSS_SELECTOR, "#result-year-from option"))
     button = driver.find_element(By.ID, "search-btn")
-    if re.search(r"[\u3400-\u9fff]", case["query"]) and not re.search(r"[A-Za-z]", case["query"]):
+    if re.search(r"[\u3400-\u9fff]", case["query"]):
         driver.find_element(By.ID, "filter-toggle").click()
         Select(driver.find_element(By.ID, "result-language")).select_by_value("")
     if preset := case.get("preset"):
         driver.find_element(By.CSS_SELECTOR, "#preset-menu summary").click()
         driver.find_element(By.CSS_SELECTOR, f'#preset-menu [data-preset="{preset}"]').click()
+    if sources := case.get("sources"):
+        driver.execute_script("""
+            for (const box of document.querySelectorAll("#source-picker input[data-source]")) {
+                box.checked = arguments[0].includes(box.dataset.source);
+            }
+        """, sources)
     chosen = driver.execute_script("""
         const inputs = document.querySelectorAll("#source-picker input[data-source]:checked");
         return [...new Set([...inputs].map(input => input.dataset.source))];
@@ -129,15 +135,16 @@ def measure(driver, wait, url: str, case: dict) -> dict:
         if len(matching) > 1:
             duplicates.append({"title": group["title"], "ranks": matching})
     meta = before["meta"]
+    source_errors = {**meta["sourceErrors"], **(after["meta"]["sourceErrors"] if filters else {})}
     doi_ok = (len(visible_ids) == 1 and bool(targets[0]["ranks"])) if case.get("exact") else None
     empty_ok = None
     if case.get("empty"):
-        empty_ok = not visible_ids and bool(meta["sources"]) and not meta["sourceErrors"]
+        empty_ok = not visible_ids and bool(meta["sources"]) and not source_errors
     return {
         "id": case["id"], "field": case["field"], "query": case["query"],
         "preset": case.get("preset", "default"), "filters": case.get("filters", {}),
         "selectedSources": chosen, "sourceCounts": meta["sourceCounts"],
-        "sourceErrors": meta["sourceErrors"], "firstSeconds": first, "seconds": seconds,
+        "sourceErrors": source_errors, "firstSeconds": first, "seconds": seconds,
         "timing": meta.get("timing"), "refineSeconds": refine_seconds,
         "refineTiming": after["meta"].get("timing") if filters else None,
         "beforeFilter": len(before["rows"]), "visible": len(visible_ids), "status": after["status"],
@@ -158,7 +165,28 @@ def summary(runs: list[dict]) -> dict:
         "targetCount": len(targets),
         "targetFound": sum(bool(target["ranks"]) for target in targets),
         "targetTop10": sum(bool(target["ranks"] and target["ranks"][0] <= TOP) for target in targets),
+        "checks": {status: sum(run.get("check") == status for run in runs)
+                   for status in ("passed", "failed", "inconclusive")},
     }
+
+
+def check_case(case: dict, run: dict) -> str | None:
+    if "error" in run:
+        return "inconclusive"
+    if case.get("exact") or case.get("empty"):
+        passed = run["exactDoiOk"] if case.get("exact") else run["emptyOk"]
+    else:
+        checks = [
+            bool(target["ranks"] and target["ranks"][0] <= paper["maxRank"])
+            for paper, target in zip(case["papers"], run["targets"], strict=True)
+            if "maxRank" in paper
+        ]
+        if not checks:
+            return None
+        passed = all(checks)
+    if passed:
+        return "passed"
+    return "inconclusive" if run["sourceErrors"] else "failed"
 
 
 def main() -> int:
@@ -167,6 +195,7 @@ def main() -> int:
     parser.add_argument("--case", action="append", help="仅运行指定样例，可重复")
     parser.add_argument("--timeout", type=float, default=100, help="单次检索等待秒数")
     parser.add_argument("--output", type=Path, help="JSON 输出路径")
+    parser.add_argument("--check", action="store_true", help="验证样例指定的排名和 DOI/零命中对照")
     args = parser.parse_args()
     all_cases = json.loads(CASES.read_text(encoding="utf-8"))
     case_ids = {case["id"] for case in all_cases}
@@ -195,12 +224,20 @@ def main() -> int:
                 message = str(exc).splitlines()[0] or type(exc).__name__
                 run = {"id": case["id"], "query": case["query"], "error": message}
                 print(f"{case['id']}  {message}", flush=True)
+            if outcome := check_case(case, run):
+                run["check"] = outcome
+                print(f"  {outcome}", flush=True)
             runs.append(run)
             report = {"startedAt": stamp.isoformat(), "summary": summary(runs), "runs": runs}
             output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     finally:
         driver.quit()
     print(output)
+    if args.check:
+        if any(run.get("check") == "failed" for run in runs):
+            return 1
+        if any(run.get("check") == "inconclusive" for run in runs):
+            return 2
     return int(any("error" in run for run in runs))
 
 

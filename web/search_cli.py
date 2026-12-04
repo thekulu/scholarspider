@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -96,10 +97,11 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
         try:
             data = server.topic_search(query, sources, years=years) if any(years) else server.topic_search(query, sources)
         except server.TopicSearchError as error:
-            if not browser_sites:
-                raise
             api_error = error
             print(console_text("操作失败 · %s", error))
+    source_errors = data["source_errors"]
+    source_status = data.setdefault("source_status", {})
+    source_counts = data.setdefault("source_counts", {})
     browser_error = False
     if browser_sites:
         with tempfile.TemporaryDirectory(prefix="scholarspider-history-") as folder:
@@ -107,7 +109,22 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
             flags = server.browser_search_args([query], list(browser_sites), output, 10, years)
             done = subprocess.run([sys.executable, str(server.SPIDER), *flags], check=False)
             browser_error = done.returncode != 0
-            data["rows"] = merge_batches([data["rows"], server.run_records(output)["rows"]])
+            browser_rows = server.run_records(output)["rows"]
+            data["rows"] = merge_batches([data["rows"], browser_rows])
+            try:
+                outcomes = json.loads((output / "run-summary.json").read_text(encoding="utf-8"))["outcomes"]
+            except (OSError, ValueError, KeyError):
+                outcomes = []
+                browser_error = True
+            for outcome in outcomes:
+                site = outcome["site"]
+                count = outcome["count"]
+                if count is None:
+                    source_status[site] = "partial" if any(row.get("site") == site for row in browser_rows) else "failed"
+                    source_errors[site] = outcome["error"]
+                else:
+                    source_status[site] = "complete"
+                    source_counts[site] = count
     matches = filter_years(data["rows"], years)
     rows = sorted(matches, key=rank_key)[:args.limit]
     for index, row in enumerate(rows, 1):
@@ -117,15 +134,24 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
         if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
             print(f"   {link}")
     print(console_text("显示 %s / %s 篇论文", len(rows), len(matches)))
-    if exact_doi and not rows:
-        print(console_text("未找到这个 DOI，请核对编号。"))
-    for source, detail in data["source_errors"].items():
+    for source, detail in source_errors.items():
         english = data.get("source_errors_en", {}).get(source, detail)
-        status = data.get("source_status", {}).get(source)
+        status = source_status.get(source)
         message = "来源 %s 仅返回部分结果 · %s" if status == "partial" else "来源失败 %s · %s"
         print(console_text(message, source, Message(detail, english)))
+    incomplete = bool(source_errors) or api_error is not None or browser_error
+    if not rows:
+        if incomplete:
+            for source, status in source_status.items():
+                if status == "complete" and source_counts.get(source) == 0:
+                    print(console_text("来源 %s 查询完成，没有命中", source))
+            print(console_text("检索未完成"))
+        elif exact_doi:
+            print(console_text("未找到这个 DOI，请核对编号。"))
+        else:
+            print(console_text("没有找到论文"))
 
-    if args.save is not None:
+    if args.save is not None and (rows or not incomplete):
         if not 1 <= args.save <= len(rows):
             parser.error(console_text("--save 必须是当前清单里的论文序号"))
         row = rows[args.save - 1]
@@ -133,7 +159,7 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
             "key": _paper_key(row), "row": row, "savedAt": now,
         }])
         print(console_text("已收藏 %s", row["title"]))
-    return int(not rows and (bool(api_error) or browser_error))
+    return int(not rows and incomplete)
 
 
 def main(argv: list[str]) -> int:
