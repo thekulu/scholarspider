@@ -19,8 +19,10 @@ from pathlib import Path
 from urllib.parse import urlencode, urljoin
 
 if __package__:
+    from .provider_limits import read_response
     from .source_catalog import VENUES
 else:
+    from provider_limits import read_response
     from source_catalog import VENUES
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,7 +64,8 @@ def build_journals(limit: int = 1000) -> dict[str, int]:
             params["query.container-title"] = name
         url = "https://api.crossref.org/works?" + urllib.parse.urlencode(params)
         try:
-            payload = json.loads(_fetch(url, timeout=30))
+            request = urllib.request.Request(url, headers={"User-Agent": "ScholarSpider/1.0"})
+            payload = json.loads(read_response(request, timeout=30))
         except Exception:
             counts[key] = 0
             continue

@@ -29,7 +29,7 @@ _PROVIDERS = {
         "api2.openreview.net": 1,
         "api.semanticscholar.org": 1,
         "www.ebi.ac.uk": 2,
-        "api.openedition.org": 2,
+        "api.openaire.eu": 2,
     }.items()
 }
 
