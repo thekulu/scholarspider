@@ -58,8 +58,14 @@ def _print_library(path: Path) -> None:
 
 
 def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=()) -> int:
+    as_json = getattr(args, "json", False)
+    diagnostics = sys.stderr if as_json else sys.stdout
     try:
-        query = (args.query if args.query is not None else input(console_text("请输入研究主题："))).strip()
+        query = args.query
+        if query is None:
+            print(console_text("请输入研究主题："), end="", file=diagnostics, flush=True)
+            query = input()
+        query = query.strip()
     except EOFError:
         parser.error(console_text("未收到检索词"))
     if not query:
@@ -88,8 +94,8 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
             "years": list(years), "browserSites": list(browser_sites),
         }])
     except (OSError, ValueError) as error:
-        print(console_text("无法保存这条历史记录 · %s", error))
-    if exact_doi:
+        print(console_text("无法保存这条历史记录 · %s", error), file=diagnostics)
+    if exact_doi and not as_json:
         print(console_text("按 DOI 精确查找"))
     data = {"rows": [], "source_errors": {}}
     api_error = None
@@ -98,7 +104,7 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
             data = server.topic_search(query, sources, years=years) if any(years) else server.topic_search(query, sources)
         except server.TopicSearchError as error:
             api_error = error
-            print(console_text("操作失败 · %s", error))
+            print(console_text("操作失败 · %s", error), file=diagnostics)
     source_errors = data["source_errors"]
     source_status = data.setdefault("source_status", {})
     source_counts = data.setdefault("source_counts", {})
@@ -127,20 +133,21 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
                     source_counts[site] = count
     matches = filter_years(data["rows"], years)
     rows = sorted(matches, key=rank_key)[:args.limit]
-    for index, row in enumerate(rows, 1):
-        print(f"{index}. {row['title']}")
-        details = [row.get("date"), row.get("venue"), row.get("site")]
-        print("   " + " · ".join(str(value) for value in details if value))
-        if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
-            print(f"   {link}")
-    print(console_text("显示 %s / %s 篇论文", len(rows), len(matches)))
+    if not as_json:
+        for index, row in enumerate(rows, 1):
+            print(f"{index}. {row['title']}")
+            details = [row.get("date"), row.get("venue"), row.get("site")]
+            print("   " + " · ".join(str(value) for value in details if value))
+            if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
+                print(f"   {link}")
+        print(console_text("显示 %s / %s 篇论文", len(rows), len(matches)))
     for source, detail in source_errors.items():
         english = data.get("source_errors_en", {}).get(source, detail)
         status = source_status.get(source)
         message = "来源 %s 仅返回部分结果 · %s" if status == "partial" else "来源失败 %s · %s"
-        print(console_text(message, source, Message(detail, english)))
+        print(console_text(message, source, Message(detail, english)), file=diagnostics)
     incomplete = bool(source_errors) or api_error is not None or browser_error
-    if not rows:
+    if not rows and not as_json:
         if incomplete:
             for source, status in source_status.items():
                 if status == "complete" and source_counts.get(source) == 0:
@@ -158,7 +165,13 @@ def _search(args, parser: argparse.ArgumentParser, path: Path, browser_sites=())
         update_collections(path, "library", "merge", [{
             "key": _paper_key(row), "row": row, "savedAt": now,
         }])
-        print(console_text("已收藏 %s", row["title"]))
+        print(console_text("已收藏 %s", row["title"]), file=diagnostics)
+    if as_json:
+        print(json.dumps({
+            "rows": rows, "total": len(matches), "sources": data.get("sources", sources),
+            "source_counts": source_counts, "source_status": source_status,
+            "source_errors": source_errors, "error": str(api_error) if api_error else "",
+        }, ensure_ascii=False))
     return int(not rows and incomplete)
 
 
@@ -172,6 +185,7 @@ def main(argv: list[str]) -> int:
     search.add_argument("--year-from", default="", metavar="YEAR", help=console_text("起始出版年份"))
     search.add_argument("--year-to", default="", metavar="YEAR", help=console_text("截止出版年份"))
     search.add_argument("--save", type=int, metavar="N", help=console_text("收藏显示清单中的第 N 篇"))
+    search.add_argument("--json", action="store_true", help=console_text("以 JSON 输出检索结果"))
     history = commands.add_parser("history", help=console_text("查看检索历史"))
     history.add_argument("--rerun", type=int, metavar="N", help=console_text("重跑历史列表中的第 N 条"))
     commands.add_parser("library", help=console_text("查看收藏夹"))

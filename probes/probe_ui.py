@@ -75,8 +75,11 @@ def run(driver, port: int) -> None:
             .filter(button => getComputedStyle(button).display !== "none")
             .map(button => button.lang);
     """
-    check("英文界面只显示六个英文示例",
-          driver.execute_script(example_languages, help_dialog) == ["en"] * 6)
+    check("英文界面只显示 14 个英文示例",
+          driver.execute_script(example_languages, help_dialog) == ["en"] * 14)
+    check("英文示例按领域分组",
+          driver.find_element(By.ID, "examples-engineering").get_property("textContent") == "Computing and engineering"
+          and driver.find_element(By.ID, "examples-humanities").get_property("textContent") == "Humanities and society")
     previous = driver.find_element(By.ID, "help-prev")
     next_page = driver.find_element(By.ID, "help-next")
     page_number = driver.find_element(By.ID, "help-page-number")
@@ -231,8 +234,8 @@ def run(driver, port: int) -> None:
     WebDriverWait(driver, 5).until(lambda d: d.find_element(By.ID, "help-page-number").is_displayed())
     check("教程以原生模态打开",
           driver.execute_script("return arguments[0].open === true", help_dialog))
-    check("中文界面显示中英两组示例",
-          driver.execute_script(example_languages, help_dialog) == ["en"] * 6 + ["zh-CN"] * 4)
+    check("中文界面显示 14 个英文示例和 9 个中文示例",
+          sorted(driver.execute_script(example_languages, help_dialog)) == ["en"] * 14 + ["zh-CN"] * 9)
     number = driver.find_element(By.ID, "help-page-number").text
     check("重新打开帮助回到首页并显示中文页码", number == "第 1 页，共 7 页", repr(number))
     body.send_keys(Keys.ESCAPE)
@@ -344,6 +347,38 @@ def check_search_workflow(driver, port, release_page):
         topic.send_keys(query)
         find("#search-btn").click()
 
+    find("#preset-menu summary").click()
+    find('#preset-menu [data-preset="architecture"]').click()
+    selected = driver.execute_script("""
+        return [...document.querySelectorAll('#source-picker input[data-source]:checked')]
+            .map(box => box.dataset.source);
+    """)
+    check("体系结构学科包选择专属会议、期刊和开放索引", set(selected) == {
+        "arxiv", "crossref", "openalex", "openaire",
+        "venue:hpca", "venue:isca", "venue:micro", "venue:tc", "venue:tocs",
+    }, str(selected))
+    driver.execute_script("""
+        for (const box of document.querySelectorAll('#source-picker input[data-source]')) {
+            box.checked = box.dataset.source === 'venue:isca';
+        }
+    """)
+    find("#help-btn").click()
+    example = find("#examples-engineering + div button:nth-child(3)")
+    query = wait.until(lambda _: example.text)
+    example.click()
+    wait.until(lambda _: find("#current-query").text == query and find(".result-paper-title").is_displayed())
+    check("体系结构示例一键检索并保留勾选的会议",
+          query == "systolic array matrix multiplication" and find("#topic").get_property("value") == query
+          and find("#pack-venues input[data-source='venue:isca']").is_selected())
+    wait.until(lambda _: find("#search-btn").is_enabled())
+    find("#preset-menu summary").click()
+    find('#preset-menu [data-preset="chinese"]').click()
+    search("就业研究", ["venue:jig"])
+    wait.until(lambda _: find("#result-empty-action").text == "Show all languages")
+    check("中文专刊可直接发起中文检索",
+          find("#current-query").text == "就业研究"
+          and find("#pack-venues input[data-source='venue:jig']").is_selected())
+
     search("就业研究", ["crossref"])
     wait.until(lambda _: find("#result-empty-action").text == "Show all languages")
     find("#jump-results").click()
@@ -421,12 +456,15 @@ def download_collections_backup(driver, directory):
 def check_collections_restore(driver, port, backup, *, damaged=False):
     driver.get(f"http://127.0.0.1:{port}/")
     wait = WebDriverWait(driver, 8)
+    if driver.find_element(By.TAG_NAME, "html").get_attribute("lang") != "en":
+        choose_display_option(driver, "ui-language", "en")
     wait.until(lambda page: page.find_element(By.ID, "library-btn").text.endswith("(0)"))
     driver.find_element(By.ID, "library-btn").click()
     wait.until(lambda page: page.find_element(By.ID, "library").get_dom_attribute("open") is not None)
     if damaged:
+        alert_text = wait.until(lambda page: page.find_element(By.CSS_SELECTOR, "#library [role='alert']").text)
         check("损坏的收藏文件在英文界面显示恢复提示",
-              "Restore a backup from Library" in driver.find_element(By.ID, "library").text)
+              "Restore a backup from Library" in alert_text, alert_text)
     driver.find_element(By.ID, "library-backup-file").send_keys(str(backup))
     wait.until(lambda page: "Employment survey" in page.find_element(By.ID, "library").text)
     driver.find_element(By.ID, "library-close").click()

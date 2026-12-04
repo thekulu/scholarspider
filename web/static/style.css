@@ -1254,6 +1254,8 @@ kbd {
 }
 .help-examples h5 { margin: 0 0 4px; font-size: 1rem; }
 .help-examples p { margin: 0 0 10px; font-size: 1rem; }
+.help-example-group + .help-example-group { margin-top: 12px; }
+.help-example-group h6 { margin: 0 0 5px; font-size: 0.875rem; }
 .help-example-options { display: flex; flex-wrap: wrap; gap: 6px; }
 :root[lang="en"] .help-example-options [lang="zh-CN"] { display: none; }
 .help-example-options .btn {

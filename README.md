@@ -56,9 +56,12 @@ py -3 -m spider.academic_spider search "Attention Is All You Need"
 <summary>终端选项、来源和备份</summary>
 
 - `search` 支持按主题、题名或 DOI 查询。用 `--sites pubmed` 指定来源，`--year-from 2020 --year-to 2025` 限定年份，`--limit 5` 限制显示条数，`--save 1` 收藏第 1 条。正常零命中返回退出码 0，检索未完成且没有可显示的论文返回 1。
+- 用 `search --json` 获取论文、来源状态和错误。按刊检索优先检索题名，零命中时在同一期刊内补查书目字段。
 - 批量检索可重复传入 `--keyword`，用 `--no-pdf` 只保存书目，用 `--export csv`、`ris` 或 `bibtex` 导出。默认输出到 `papers/`，各站点的执行结果写在 `run-summary.json`。
 - 在终端设置 `$env:SCHOLARSPIDER_LANG = 'zh-CN'` 可切换为简体中文。
 - 网页默认勾选 OpenAlex、Crossref 和 arXiv。其他开放接口可在 **学科包** 中选择。查询知网、万方或维普的公开书目时，从同一处选择 **浏览器来源**。ACL Anthology、CVF、PMLR 和 ECCV 等本机索引在后台检查更新。
+- **学科包 → 硬件与工程** 包含计算机体系结构、集成电路与 EDA、机器人。用英文关键词查询对应会议和期刊的 Crossref 公开书目，或在终端运行 `scholarspider search "OpenROAD" --sites venue:dac,venue:iccad`。
+- 选择具体学科可在来源区下排勾选代表性刊会。终端也支持这些来源，例如 `scholarspider search "blood pressure" --sites venue:nejm,venue:jama`。中文期刊包可检索《中国科学：信息科学》和《中国图象图形学报》的公开书目，例如 `scholarspider search "医学图像分割" --sites venue:jig`。
 - 收藏和历史保存在项目的 `out/collections.json`，检索词会发送给选中的文献来源。换电脑或升级时，可在 **收藏夹 → 操作** 备份和恢复。恢复会保留已有条目的标签和笔记。损坏的原文件会另存为 `out/collections.damaged-*.json`。
 
 </details>
@@ -111,6 +114,9 @@ Once installed, you can also run `scholarspider search "Attention Is All You Nee
 - For batch searches, repeat `--keyword`, use `--no-pdf` to save only records, or use `--export csv`, `ris`, or `bibtex`. The default output folder is `papers/`. Each source's outcome is recorded in `run-summary.json`.
 - Set `$env:SCHOLARSPIDER_LANG = 'zh-CN'` in PowerShell to switch the terminal to Simplified Chinese.
 - The web app selects OpenAlex, Crossref, and arXiv by default. Choose more APIs under **Subjects**, or select **Browser sources** to search public CNKI, Wanfang, and VIP records. The app refreshes local indexes such as ACL Anthology, CVF, PMLR, and ECCV in the background.
+- Under **Subjects → Hardware and engineering**, choose Computer architecture, Integrated circuits and EDA, or Robotics. Use English keywords to search the selected conferences and journals through Crossref. In the terminal, try `scholarspider search "OpenROAD" --sites venue:dac,venue:iccad`.
+- Choose a specific subject to select its journals and conferences in the second row. The terminal accepts the same sources, for example `scholarspider search "blood pressure" --sites venue:nejm,venue:jama`. The Chinese journals pack searches public records from Scientia Sinica Informationis and the Journal of Image and Graphics, for example `scholarspider search "医学图像分割" --sites venue:jig`.
+- Use `search --json` to export papers and source status. Journal searches use titles first and try the same journal's bibliographic fields when the title search returns no results.
 - Queries go to selected sources. Library entries and search history are stored in `out/collections.json`. To back them up or restore them, open **Library → Actions**. Restoring keeps existing tags and notes. The app saves any damaged original as `out/collections.damaged-*.json`.
 
 </details>
@@ -142,9 +148,9 @@ py -3 -m pip install ".[dev]"
 ./scripts/verify-windows-launcher.ps1
 ```
 
-在新检出的 Windows 目录运行启动器验收。运行检索质量基准前，先启动网页，再运行 `py -3 probes/benchmark_search_quality.py --port 8765 --check`。
+在新检出的 Windows 目录运行启动器验收。启动网页后，运行 `py -3 probes/benchmark_search_quality.py --port 8765 --interface both --check`，按同一组 DOI 和排名验证网页与终端。GitHub Actions 在推送至主分支和提交 PR 时运行自动检查。需要 Windows 发布验收时，在 Actions 中手动运行 Tests 工作流。
 
-Run launcher verification in a fresh Windows checkout. Start the web app before running the benchmark with `py -3 probes/benchmark_search_quality.py --port 8765 --check`. [检索基准案例 · Benchmark cases](probes/search_quality_cases.json)
+Run launcher verification in a fresh Windows checkout. Start the web app, then run `py -3 probes/benchmark_search_quality.py --port 8765 --interface both --check` to check the same DOIs and ranks in the web and terminal interfaces. GitHub Actions runs automated checks on main-branch pushes and pull requests. Run the Tests workflow manually for Windows release verification. [检索基准案例 · Benchmark cases](probes/search_quality_cases.json)
 
 ScholarSpider 检索公开书目与开放获取链接，遵守来源的登录、验证和订阅要求。本地服务监听 `127.0.0.1`。
 

@@ -18,6 +18,11 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlencode, urljoin
 
+if __package__:
+    from .source_catalog import VENUES
+else:
+    from source_catalog import VENUES
+
 ROOT = Path(__file__).resolve().parent.parent
 INDEX_DIR = ROOT / "out" / "index"
 BIB_PATH = INDEX_DIR / "acl-anthology.bib"
@@ -28,15 +33,10 @@ CVF_DB = INDEX_DIR / "cvf.sqlite3"
 ACL_DB = DB_PATH
 
 JOURNAL_NAMES = {
-    "nature": "Nature", "science": "Science", "cell": "Cell",
-    "nejm": "New England Journal of Medicine", "lancet": "The Lancet",
-    "jama": "JAMA", "prl": "Physical Review Letters",
-    "aer": "American Economic Review",
+    source.removeprefix("venue:"): venue["title"] for source, venue in VENUES.items() if venue.get("cache")
 }
 JOURNAL_ISSN = {
-    "nature": "0028-0836", "science": "0036-8075", "cell": "0092-8674",
-    "nejm": "0028-4793", "lancet": "0140-6736", "jama": "0098-7484",
-    "prl": "0031-9007", "aer": "0002-8282",
+    source.removeprefix("venue:"): venue["issn"] for source, venue in VENUES.items() if venue.get("cache")
 }
 
 
@@ -71,7 +71,7 @@ def build_journals(limit: int = 1000) -> dict[str, int]:
         for item in (payload.get("message") or {}).get("items") or []:
             container = " ".join(item.get("container-title") or []).strip()
             folded = re.sub(r"[^a-z0-9]+", " ", container.lower()).strip()
-            if folded != folded_name:
+            if not issn and folded != folded_name:
                 continue
             title = str((item.get("title") or [""])[0] or "").strip()
             if not title:

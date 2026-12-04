@@ -33,6 +33,14 @@ _MIXED_TOPIC_ALIASES = {
     "量子纠缠": " quantum entanglement ",
     "物理信息神经网络": " physics informed neural networks ",
 }
+_IMAGING_TERMS = re.compile(r"医学影像|医学图像|医疗影像")
+
+
+def equivalent_chinese_topic(topic: str) -> str:
+    """Return one equivalent indexing phrase while preserving the other words."""
+    replacement = "医学图像" if "医学图像" not in topic else "医学影像"
+    alternate = _IMAGING_TERMS.sub(replacement, topic)
+    return alternate if alternate != topic else ""
 
 
 def mixed_topic_query(topic: str) -> str:
@@ -100,13 +108,13 @@ def has_topic_evidence(topic: str, row: dict) -> bool:
         if len(words & title) < max(3, math.ceil(len(words) * 0.65)):
             return False
     if phrase:
-        terms = _search_tokens(phrase[0])
-        return len(terms & _search_tokens(metadata)) >= math.ceil(len(terms) / 2)
+        terms = _search_tokens(_normalise_topic(phrase[0]))
+        return len(terms & _search_tokens(_normalise_topic(metadata))) >= math.ceil(len(terms) / 2)
     return True
 
 
 def _normalise_topic(text: str) -> str:
-    text = re.sub(r"医学图像|医疗影像", "医学影像", text.lower())
+    text = _IMAGING_TERMS.sub("医学影像", text.lower())
     text = re.sub(r"\b(?:biological diversity|biodiversity)\b", "diversity", text)
     if re.search(r"\bdifference[- ]in[- ]differences\b", text):
         text = re.sub(r"\b(?:staggered (?:treatment(?: timing)?|adoption)|"

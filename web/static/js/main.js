@@ -1,3 +1,4 @@
+import venueCatalog from "./venue-catalog.json" with { type: "json" };
 import { bindPageLanguage, locale, setLanguage, t } from "./i18n.js";
 
 /* 组装点。
@@ -21,7 +22,7 @@ import {
   wireResults, resetResults, refreshSearchResults, openPaperDetail, renderResults,
   defaultResultLanguage, searchYears, flushSearchResults, downloadText, exportRis, focusResultFilter,
   renderSearchOutcome, restoreResultView,
-  setSearchProgress,
+  setSearchProgress, siteLabel,
 } from "./results.js";
 import { addNotice, clearNotices, formatFailure, renderNotices } from "./notices.js";
 import {
@@ -201,7 +202,8 @@ function apiSourcesFor(topic, sources) {
     return selected.length ? selected : indexes;
   }
   if (topicLanguage(topic) !== "zh") return sources;
-  return sources.filter((name) => ["openalex", "crossref"].includes(name));
+  return sources.filter((name) => ["openalex", "crossref"].includes(name)
+    || venueCatalog.venues[name]?.language === "zh");
 }
 
 function browserSitesFor(topic, sites) {
@@ -247,8 +249,8 @@ async function runApiSourcesLive(search) {
     if (partial) writeLog("WARNING [{0}] 仅返回部分结果。{1}", source, logDetail);
     else writeLog("ERROR [{0}] {1}", source, logDetail);
   }
-  try {
-    await Promise.all(sources.map(async (source, sourceIndex) => {
+  async function runSource(source, sourceIndex) {
+      if (controller.signal.aborted) return;
       let page = source === "openalex" && !exactDoi ? 1 : null;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(SOURCE_SEARCH_TIMEOUT)]);
       const start = performance.now();
@@ -291,7 +293,25 @@ async function runApiSourcesLive(search) {
           setStatus(t("已处理 {0}/{1} 个来源 · 继续等待…", done, sources.length));
         }
       }
-    }));
+  }
+
+  const crossrefQueue = [];
+  const requests = [];
+  for (const [index, source] of sources.entries()) {
+    if (source === "crossref" || (source.startsWith("venue:") && venueCatalog.venues[source]?.provider !== "index")) {
+      crossrefQueue.push([source, index]);
+    } else {
+      requests.push(runSource(source, index));
+    }
+  }
+  async function runCrossrefQueue() {
+    for (const [source, index] of crossrefQueue) {
+      if (controller.signal.aborted) return;
+      await runSource(source, index);
+    }
+  }
+  try {
+    await Promise.all([...requests, runCrossrefQueue()]);
     if (activeSearchController !== controller) return;
     flushSearchResults(search);
     if (!rendering) queueResults();
@@ -441,61 +461,18 @@ function wireButtons() {
   });
 }
 
-const PACK_VENUES = {
-  default: [],
-  all: ["cvpr", "iccv", "eccv", "neurips", "icml", "iclr", "acl", "eric",
-        "pubmed", "europepmc", "inspire", "nber", "zbmath"],
-  cs: ["cvpr", "iccv", "eccv", "neurips", "icml", "iclr", "acl"],
-  ai: ["cvpr", "neurips", "icml", "iclr", "acl"],
-  math: ["zbmath"],
-  medicine: ["pubmed", "europepmc"],
-  life: ["pubmed", "europepmc"],
-  psychology: ["pubmed"],
-  agriculture: [],
-  physics: ["inspire"],
-  chemistry: [],
-  materials: [],
-  earth: [],
-  econ: ["nber"],
-  business: ["nber"],
-  social: [],
-  education: ["eric"],
-  law: [],
-  humanities: [],
-  chinese: [],
-};
+const PACK_VENUES = venueCatalog.packs;
 
-const VENUE_LABELS = {
-  cvpr: "CVPR", iccv: "ICCV", eccv: "ECCV", neurips: "NeurIPS",
-  icml: "ICML", iclr: "ICLR", acl: "ACL",
-  nature: "Nature", science: "Science", cell: "Cell",
-  nejm: "NEJM", lancet: "Lancet", jama: "JAMA",
-  prl: "PRL", aer: "AER",
-  eric: "ERIC", doaj: "DOAJ",
-  pubmed: "PubMed", europepmc: "Europe PMC", arxiv: "arXiv",
-  inspire: "INSPIRE", ads: "ADS", nber: "NBER",
-  openaire: "OpenAIRE", zbmath: "zbMATH",
-};
-const VENUE_KIND = {
-  cvpr: "官网索引", iccv: "官网索引", eccv: "官网索引",
-  neurips: "OpenReview", iclr: "OpenReview",
-  icml: "官网索引", acl: "官网索引",
-  nature: "Crossref", science: "Crossref", cell: "Crossref",
-  nejm: "Crossref", lancet: "Crossref", jama: "Crossref",
-  prl: "Crossref", aer: "Crossref",
-  eric: "教育索引", doaj: "开放期刊",
-};
-const DIRECT_PACK_SOURCES = new Set([
-  "eric", "pubmed", "europepmc", "inspire", "ads", "nber", "zbmath",
-]);
-
-function packVenueLabel(key, active) {
-  const source = DIRECT_PACK_SOURCES.has(key) ? key : `venue:${key}`;
-  const name = `${VENUE_LABELS[key]}${VENUE_KIND[key] === "Crossref" ? " · Crossref" : ""}`;
+function packVenueLabel(source, active) {
+  const label = siteLabel(source);
+  const venue = venueCatalog.venues[source];
+  const crossref = venue && venue.provider !== "index";
   const checkbox = el("input", {
     type: "checkbox", checked: active, dataset: active ? { source } : null,
   });
-  return el("label", { class: "pack-venue" }, checkbox, name);
+  return el("label", {
+    class: "pack-venue", title: crossref ? `${label} · Crossref` : null,
+  }, checkbox, label);
 }
 
 function renderPackVenues(pack) {
@@ -508,33 +485,10 @@ function setSelectedSources(names) {
   }
 }
 
-const ALL_API_SOURCES = [
-  "openalex", "crossref", "arxiv", "openreview",
-  "semantic-scholar", "hal", "zenodo", "doaj", "openaire",
-];
-
 const SOURCE_PRESETS = {
+  ...venueCatalog.apiPresets,
   default: $$("#api-sources input").filter((input) => input.defaultChecked)
     .map((input) => input.dataset.source),
-  all: [...ALL_API_SOURCES],
-  cs: ["openalex", "crossref", "arxiv", "openreview", "semantic-scholar"],
-  ai: ["openalex", "crossref", "arxiv", "openreview", "semantic-scholar", "zenodo"],
-  math: ["openalex", "crossref", "arxiv", "zenodo"],
-  medicine: ["openalex", "crossref", "pubmed", "europepmc"],
-  life: ["openalex", "crossref", "pubmed", "europepmc", "zenodo"],
-  psychology: ["openalex", "crossref", "pubmed", "europepmc", "semantic-scholar"],
-  agriculture: ["openalex", "crossref", "pubmed", "europepmc", "doaj", "zenodo"],
-  physics: ["openalex", "crossref", "arxiv", "inspire", "hal", "zenodo"],
-  chemistry: ["openalex", "crossref", "pubmed", "europepmc", "doaj", "zenodo"],
-  materials: ["openalex", "crossref", "arxiv", "doaj", "semantic-scholar", "zenodo"],
-  earth: ["openalex", "crossref", "arxiv", "doaj", "zenodo"],
-  econ: ["openalex", "crossref", "nber", "semantic-scholar", "hal", "zenodo"],
-  business: ["openalex", "crossref", "nber", "doaj", "semantic-scholar"],
-  social: ["openalex", "crossref", "doaj", "semantic-scholar", "hal", "zenodo"],
-  education: ["openalex", "crossref", "doaj", "hal", "zenodo"],
-  law: ["openalex", "crossref", "doaj", "hal", "zenodo"],
-  humanities: ["openalex", "crossref", "doaj", "hal", "zenodo"],
-  chinese: ["openalex", "crossref"],
 };
 
 function applyPack(pack, label) {
@@ -549,7 +503,7 @@ function restoreSourceSelection(sources, browserSites) {
   const wanted = new Set(sources);
   const keys = [...new Set(Object.values(PACK_VENUES).flat())];
   $("pack-venues").replaceChildren(...keys.filter(key =>
-    wanted.has(DIRECT_PACK_SOURCES.has(key) ? key : `venue:${key}`),
+    wanted.has(key),
   ).map(key => packVenueLabel(key, true)));
   setSelectedSources(sources);
   for (const box of $$("#browser-sources input[data-site]")) box.checked = browserSites.includes(box.dataset.site);

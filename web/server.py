@@ -27,7 +27,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
-from spider.search.relevance import complementary_query, matches_core_concepts
+from spider.search.relevance import (
+    complementary_query,
+    equivalent_chinese_topic,
+    matches_core_concepts,
+)
 from spider.search.relevance import (
     has_topic_evidence as _has_topic_evidence,
 )
@@ -79,6 +83,9 @@ else:
         english_detail,
         message,
     )
+
+from web.provider_limits import read_response, retry_after
+from web.source_catalog import CHINESE_VENUES, VENUES
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -447,11 +454,8 @@ TOPIC_SOURCES = ("openalex", "crossref", "arxiv", "pubmed",
                  "europepmc", "openreview", "semantic-scholar",
                  "hal", "zenodo", "nber", "inspire", "ads", "doaj",
                  "openaire", "zbmath",
-                 "venue:nature", "venue:science", "venue:cell", "venue:nejm",
-                 "venue:lancet", "venue:jama", "venue:prl", "venue:aer",
-                 "venue:cvpr", "venue:iccv", "venue:eccv", "venue:neurips", "venue:icml",
-                 "venue:iclr", "venue:acl", "acl-index",
-                 "cvf-index", "pmlr-index", "eric")
+                 *VENUES,
+                 "acl-index", "cvf-index", "pmlr-index", "eric")
 # Chinese records live in OpenAlex/Crossref; the rest index Latin text only.
 TOPIC_CHINESE_SOURCES = ("openalex", "crossref")
 DEFAULT_TOPIC_SOURCES = (*TOPIC_CHINESE_SOURCES, "arxiv")
@@ -508,14 +512,20 @@ def _http_text(url: str, *, data: bytes | None = None,
     )
     if urlparse(url).netloc == "api.openalex.org" and (key := os.environ.get("OPENALEX_API_KEY", "").strip()):
         request.add_header("Authorization", f"Bearer {key}")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        text = response.read().decode("utf-8")
+    text = read_response(request, timeout, _check_topic_cancelled).decode("utf-8")
     _check_topic_cancelled()
     return text
 
 
 def _http_json(url: str, timeout: int = TOPIC_TIMEOUT):
-    return json.loads(_http_text(url, timeout=timeout))
+    try:
+        return json.loads(_http_text(url, timeout=timeout))
+    except urllib.error.HTTPError as error:
+        delay = retry_after(error)
+        if error.code not in (429, 503) or delay is None or delay > timeout:
+            raise
+        _topic_pause(delay)
+        return json.loads(_http_text(url, timeout=timeout))
 
 
 SUGGEST_SEEDS = (
@@ -613,21 +623,13 @@ def _openalex_page(topic: str, page: int, years: tuple[str, str] = ("", "")) -> 
         try:
             payload = _http_json(url)
             break
-        except Exception as exc:  # noqa: BLE001 -- OpenAlex is burst-limited
+        except (OSError, ValueError) as exc:
             if attempt == 2:
                 raise
+            if isinstance(exc, urllib.error.HTTPError) and (exc.code < 500 or retry_after(exc) is not None):
+                raise
             LOG.debug("OpenAlex 429/失败，重试: %s", exc)
-            delay = 1.2 * (attempt + 1)
-            if isinstance(exc, urllib.error.HTTPError):
-                if exc.code != 429 and exc.code < 500:
-                    raise
-                try:
-                    delay = max(delay, float(exc.headers.get("Retry-After", "")))
-                except (AttributeError, ValueError):
-                    pass
-                if delay > TOPIC_TIMEOUT:
-                    raise
-            _topic_pause(delay)
+            _topic_pause(1.2 * (attempt + 1))
     if payload is None:
         raise RuntimeError("OpenAlex 请求失败")
     items = payload.get("results") or []
@@ -739,12 +741,12 @@ def _valid_years(years: tuple[str, str]) -> bool:
 
 
 def _crossref_rows(topic: str, years: tuple[str, str] = ("", ""), *,
-                   core_lookup: bool = False) -> list[dict]:
+                   core_lookup: bool = False, title_lookup: bool = False) -> list[dict]:
     title_query = re.match(r"^gw\s*-?\s*\d{6}[a-z]?\s*:?\s+(?:observation|detection|discovery)\s+of\b",
                            topic, re.I)
     params = {
-        "query.title" if title_query or any(years) or core_lookup else "query": topic,
-        "rows": 250 if core_lookup else 1000,
+        "query.title" if title_query or any(years) or core_lookup or title_lookup else "query": topic,
+        "rows": 80 if title_lookup else 250 if core_lookup else 1000,
         "select": "title,original-title,issued,published-print,is-referenced-by-count,DOI,URL,link,license,abstract,type,"
                   "container-title,author,relation",
     }
@@ -756,37 +758,7 @@ def _crossref_rows(topic: str, years: tuple[str, str] = ("", ""), *,
     mailto = os.environ.get("CROSSREF_MAILTO", "").strip()
     if mailto:
         params["mailto"] = mailto
-    url = "https://api.crossref.org/works?" + urlencode(params)
-    try:
-        # Tests and callers may already provide a JSON helper; use it first so
-        # the source stays replaceable, then fall back to the retrying fetch.
-        payload = _http_json(url)
-    except Exception:
-        payload = None
-    if payload is None:
-        for attempt in range(3):
-            try:
-                _check_topic_cancelled()
-                request = urllib.request.Request(url, headers={
-                    "User-Agent": "ScholarSpider/1.0"
-                                  + (f" (mailto:{mailto})" if mailto else ""),
-                    "Accept": "application/json",
-                })
-                with urllib.request.urlopen(request, timeout=TOPIC_TIMEOUT) as response:
-                    payload = json.loads(response.read().decode("utf-8"))
-                break
-            except urllib.error.HTTPError as exc:
-                if exc.code == 429 and attempt < 2:
-                    retry_after = exc.headers.get("Retry-After")
-                    try:
-                        delay = max(1.0, float(retry_after)) if retry_after else 2 ** attempt
-                    except ValueError:
-                        delay = 2 ** attempt
-                    _topic_pause(delay)
-                    continue
-                raise
-    if payload is None:
-        raise RuntimeError("Crossref 请求失败")
+    payload = _http_json("https://api.crossref.org/works?" + urlencode(params))
     items = (payload.get("message") or {}).get("items") or []
     return [row for item in items if (row := _crossref_item_row(item))["title"]]
 
@@ -797,6 +769,20 @@ def _crossref_search(topic: str, years: tuple[str, str] = ("", "")) -> list[dict
         for rank, row in enumerate(rows):
             row.setdefault("source_rank", rank)
         _add_core_candidates(rows, extra, lambda query: _crossref_rows(query, years, core_lookup=True))
+    if alternate := equivalent_chinese_topic(topic):
+        try:
+            candidates = _crossref_rows(alternate, years, title_lookup=True)
+        except (OSError, ValueError) as error:
+            if not rows:
+                raise
+            if (partial := _TOPIC_PARTIAL_ERRORS.get()) is not None:
+                partial.append(error)
+        else:
+            for rank, row in enumerate(rows):
+                row.setdefault("source_rank", rank)
+            for rank, row in enumerate(candidates):
+                if matches_core_concepts(topic, {"title": row["title"], "abstract": row.get("original_title")}):
+                    rows.append({**row, "source_rank": rank})
     return rows
 
 
@@ -1222,49 +1208,21 @@ def _doaj_rows(topic: str) -> list[dict]:
     return rows
 
 
-VENUE_ALIASES = {
-    "cs": ["cvpr", "iccv", "eccv", "neurips", "nips", "icml", "iclr",
-           "association for computational linguistics", "emnlp", "aaai", "ijcai"],
-    "medicine": ["new england journal", "n engl j med", "lancet", "jama",
-                 "bmj", "nature medicine", "cell"],
-    "physics": ["physical review letters", "phys rev lett", "nature physics",
-                "astrophysical journal", "apj", "mnras", "monthly notices"],
-    "econ": ["american economic review", "aer", "quarterly journal of economics",
-             "qje", "journal of political economy", "jpe", "econometrica",
-             "review of economic studies", "restud"],
-    "chemistry": ["nature chemistry", "journal of the american chemical society",
-                  "jacs", "angewandte"],
-    "materials": ["nature materials", "advanced materials"],
-    "earth": ["nature geoscience", "earth and planetary science letters", "epsl"],
+OPENREVIEW_VENUE_PREFIX = {
+    "iclr": re.compile(r"^(?:iclr|international conference on learning representations)\b"),
+    "neurips": re.compile(r"^(?:neurips|nips|(?:advances in )?neural information processing systems)\b"),
 }
+SIGCOMM_MAIN_SUFFIX = re.compile(
+    r"(?:(?:19|20)\d{2} )?conference(?: on (?:sigcomm|data communication|"
+    r"communications architectures protocols|"
+    r"applications technologies architectures and protocols for computer communication))?"
+)
 
 
-def _venue_matches(venue: str, pack: str) -> bool:
-    text = str(venue or "").lower()
-    return any(alias in text for alias in VENUE_ALIASES.get(pack, []))
-
-
-VENUE_SOURCES = {
-    "nature": ("Nature", "Nature", True),
-    "science": ("Science", "Science", True),
-    "cell": ("Cell", "Cell", True),
-    "nejm": ("NEJM", "New England Journal of Medicine", True),
-    "lancet": ("Lancet", "The Lancet", True),
-    "jama": ("JAMA", "JAMA", True),
-    "prl": ("Physical Review Letters", "Physical Review Letters", True),
-    "aer": ("AER", "American Economic Review", True),
-    "cvpr": ("CVPR", "IEEE/CVF Conference on Computer Vision and Pattern Recognition", False),
-    "iccv": ("ICCV", "International Conference on Computer Vision", False),
-    "eccv": ("ECCV", "European Conference on Computer Vision", False),
-    "neurips": ("NeurIPS", "Neural Information Processing Systems", False),
-    "icml": ("ICML", "International Conference on Machine Learning", False),
-    "iclr": ("ICLR", "International Conference on Learning Representations", False),
-    "acl": ("ACL", "Association for Computational Linguistics", False),
-}
-
-
-def _venue_source_rows(topic: str, key: str) -> list[dict]:
-    # Built local indexes take priority; fall back to live Crossref.
+def _venue_source_rows(topic: str, key: str, years: tuple[str, str] = ("", "")) -> list[dict]:
+    # Conference indexes cover their proceedings. Journal caches only contain
+    # recent records, so use them if the live journal search fails.
+    cached_rows = []
     try:
         try:
             from venue_index import ACL_DB, CVF_DB, PMLR_DB, journal_db, search_acl, search_index
@@ -1292,65 +1250,78 @@ def _venue_source_rows(topic: str, key: str) -> list[dict]:
             if rows:
                 return rows
         db = journal_db(key)
-        if db.exists():
-            rows = search_index(db, topic, f"venue:{key}")
-            if rows:
-                for row in rows:
-                    row["pdf_url"] = ""
-                return rows
+        if db.exists() and not any(years):
+            cached_rows = search_index(db, topic, f"venue:{key}")
+            for row in cached_rows:
+                row["pdf_url"] = ""
     except Exception as exc:  # noqa: BLE001
         LOG.warning("本地会议/期刊索引读取失败 %s: %s", key, exc)
-    name, query, exact = VENUE_SOURCES[key]
+    venue = VENUES[f"venue:{key}"]
+    name, issn = venue["title"], venue.get("issn")
     params = {
-        "query": topic, "rows": 1000,
-        "query.container-title": query,
-        "select": "title,issued,is-referenced-by-count,DOI,URL,link,license,abstract,type,container-title,author",
+        "query.title" if issn else "query": topic,
+        "rows": 200 if issn else 1000,
+        "select": "title,original-title,issued,published-print,is-referenced-by-count,DOI,URL,"
+                  "link,license,abstract,type,container-title,author,relation",
     }
+    if issn:
+        date_filter = _date_filter(years, "from-pub-date", "until-pub-date")
+        params["filter"] = ",".join(filter(None, (f"issn:{issn}", date_filter)))
+    else:
+        params["query.container-title"] = name
+        if key in {"sosp", "sigcomm", "emnlp"}:
+            params["filter"] = "type:proceedings-article"
     mailto = os.environ.get("CROSSREF_MAILTO", "").strip()
     if mailto:
         params["mailto"] = mailto
-    payload = _http_json("https://api.crossref.org/works?" + urlencode(params), timeout=20)
+    try:
+        payload = _http_json("https://api.crossref.org/works?" + urlencode(params), timeout=20)
+        if issn and not any(
+            item.get("title") for item in (payload.get("message") or {}).get("items") or []
+        ):
+            params["query"] = params.pop("query.title")
+            payload = _http_json("https://api.crossref.org/works?" + urlencode(params), timeout=20)
+    except (OSError, ValueError) as error:
+        if not cached_rows:
+            raise
+        if (partial := _TOPIC_PARTIAL_ERRORS.get()) is not None:
+            partial.append(error)
+        return cached_rows
     rows = []
-    target = re.sub(r"[^a-z0-9]+", " ", query.lower()).strip()
+    target = re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
     for item in (payload.get("message") or {}).get("items") or []:
-        container = " ".join(item.get("container-title") or []).strip()
-        folded = re.sub(r"[^a-z0-9]+", " ", container.lower()).strip()
-        if exact:
-            if folded != target:
-                continue
-        else:
+        if not issn:
+            container = " ".join(item.get("container-title") or []).strip()
+            folded = re.sub(r"[^a-z0-9]+", " ", container.lower()).strip()
+            if key == "sigcomm":
+                folded = folded.replace("acm conference on sigcomm", "acm sigcomm conference")
             pos = folded.find(target)
             if pos < 0:
                 continue
+            head = folded[:pos].strip()
             tail = folded[pos + len(target):].strip()
-            if tail.startswith("and ") or "workshop" in tail:
+            if ("workshop" in folded or head.startswith("findings of ")
+                    or (tail.startswith("and ") and not (key == "emnlp" and "emnlp ijcnlp" in tail))):
                 continue
-        title = str((item.get("title") or [""])[0] or "").strip()
-        if not title:
-            continue
-        doi = str(item.get("DOI") or "")
-        pdf_url = _crossref_open_pdf(item)
-        authors = "; ".join(
-            f"{a.get('given', '')} {a.get('family', '')}".strip()
-            for a in item.get("author") or [])[:400]
-        rows.append({
-            "title": title, "site": f"venue:{key}", "venue": container or name,
-            "date": str((item.get("issued", {}).get("date-parts") or [[""]])[0][0] or ""),
-            "citation_count": int(item.get("is-referenced-by-count") or 0),
-            "authors": authors, "abstract": _plain_abstract(item.get("abstract")),
-            "doi": f"https://doi.org/{doi}" if doi else "",
-            "url": item.get("URL") or (f"https://doi.org/{doi}" if doi else ""),
-            "pdf_url": pdf_url, "type": str(item.get("type") or "article"),
-            "status": "found",
-        })
-    if key in ("iclr", "neurips"):
+            # Exclude colocated workshops and lookalike proceedings, including
+            # ASP-DAC and SBAC-PAD, from the main engineering conference.
+            if (key == "dac" and "south pacific" in folded) or (
+                key == "sigcomm" and not SIGCOMM_MAIN_SUFFIX.fullmatch(tail)
+            ):
+                continue
+        row = _crossref_item_row(item)
+        if row["title"]:
+            if key == "aaai":
+                row["type"] = "proceedings-article"
+            rows.append({**row, "site": f"venue:{key}", "venue": row["venue"] or name})
+    if key in OPENREVIEW_VENUE_PREFIX:
         try:
             official = (_openreview_rows(topic, "ICLR") if key == "iclr"
                         else _openreview_rows(topic))
             seen = {row.get("doi") or str(row.get("title", "")).lower() for row in rows}
             for row in official:
-                venue_text = str(row.get("venue", "")).lower()
-                if not _venue_matches(venue_text, "cs"):
+                venue_text = str(row.get("venue", "")).strip().lower()
+                if not OPENREVIEW_VENUE_PREFIX[key].match(venue_text):
                     continue
                 if any(word in venue_text for word in
                        ("withdrawn", "submitted", "workshop", "rejected")):
@@ -1363,7 +1334,8 @@ def _venue_source_rows(topic: str, key: str) -> list[dict]:
                 rows.append(row)
         except Exception as exc:  # noqa: BLE001
             LOG.debug("OpenReview 官方 venue 失败: %s", exc)
-    rows.sort(key=lambda row: (row.get("citation_count") or 0), reverse=True)
+    if not issn:
+        rows.sort(key=lambda row: (row.get("citation_count") or 0), reverse=True)
     return rows
 
 
@@ -1550,11 +1522,10 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
     language = "zh" if cjk and not latin else "en" if latin and not cjk else "mixed"
     skipped: list[str] = []
     doi = query_doi(topic)
-    if doi or language == "zh":
-        allowed = [name for name in selected if name in TOPIC_CHINESE_SOURCES]
-        skipped = [name for name in selected if name not in TOPIC_CHINESE_SOURCES]
-    else:
-        allowed = selected
+    compatible = TOPIC_CHINESE_SOURCES if doi else (*TOPIC_CHINESE_SOURCES, *CHINESE_VENUES)
+    restricted = doi or language == "zh"
+    allowed = [name for name in selected if not restricted or name in compatible]
+    skipped = [name for name in selected if name not in allowed]
     if not allowed and not doi:
         raise TopicSearchError("中文主题请选择 OpenAlex 或 Crossref")
 
@@ -1596,16 +1567,25 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
                     for rank, row in enumerate(batch):
                         row.setdefault("source_rank", rank)
                     return source, batch, None, None
+                if any(years) and VENUES.get(source, {}).get("issn"):
+                    batch = _venue_source_rows(query, source.removeprefix("venue:"), years)
+                    for rank, row in enumerate(batch):
+                        row.setdefault("source_rank", rank)
+                    return source, batch, None, None
                 if any(years) and source in {"arxiv", "pubmed"}:
                     batch = _native_rows(source, query, years)
                     for rank, row in enumerate(batch):
                         row.setdefault("source_rank", rank)
                     return source, batch, None, None
                 return source, _source_rows(source, query), None, None
+            except _TopicCancelled:
+                raise
             except Exception as exc:  # noqa: BLE001 -- one source down is not fatal
-                limited = isinstance(exc, urllib.error.HTTPError) and exc.code == 429
+                limited = isinstance(exc, urllib.error.HTTPError) and (
+                    exc.code == 429 or retry_after(exc) is not None
+                )
                 if (attempt == 1 and source not in ("ads", "arxiv", "pubmed")
-                        and not (source == "openalex" and limited)
+                        and not limited
                         and (openalex_page is None or doi)):
                     _topic_pause(1.2 if source == "semantic-scholar" else 0.4)
                     continue

@@ -11,7 +11,8 @@
           "arxiv:1706.03762",
           "10.5555/3295222.3295349"
         ],
-        "reason": "Vaswani 等提出 Transformer 的原论文"
+        "reason": "Vaswani 等提出 Transformer 的原论文",
+        "maxRank": 10
       }
     ]
   },
@@ -42,7 +43,8 @@
         "ids": [
           "10.1002/j.1538-7305.1948.tb01338.x"
         ],
-        "reason": "1948 年 Bell System Technical Journal 原文"
+        "reason": "1948 年 Bell System Technical Journal 原文",
+        "maxRank": 10
       }
     ],
     "relatedVersions": [
@@ -103,7 +105,8 @@
           "10.1056/nejmoa2032183",
           "pmid:33567185"
         ],
-        "reason": "STEP 1 随机试验的主要结果"
+        "reason": "STEP 1 随机试验的主要结果",
+        "maxRank": 10
       }
     ]
   },
@@ -119,7 +122,8 @@
           "10.1056/nejmoa2032183",
           "pmid:33567185"
         ],
-        "reason": "与同一查询的默认来源对照"
+        "reason": "与同一查询的默认来源对照",
+        "maxRank": 10
       }
     ]
   },
@@ -135,7 +139,8 @@
           "10.48550/arxiv.1602.03837",
           "arxiv:1602.03837"
         ],
-        "reason": "LIGO 首次直接探测引力波的发现论文"
+        "reason": "LIGO 首次直接探测引力波的发现论文",
+        "maxRank": 10
       }
     ]
   },
@@ -151,7 +156,8 @@
           "10.48550/arxiv.1906.11238",
           "arxiv:1906.11238"
         ],
-        "reason": "EHT 首次发布 M87 黑洞图像的主论文"
+        "reason": "EHT 首次发布 M87 黑洞图像的主论文",
+        "maxRank": 10
       }
     ]
   },
@@ -165,14 +171,16 @@
         "ids": [
           "10.1126/science.1060391"
         ],
-        "reason": "Tilman 等关于长期草地多样性和生产力实验的论文"
+        "reason": "Tilman 等关于长期草地多样性和生产力实验的论文",
+        "maxRank": 10
       },
       {
         "title": "Plant Diversity and Productivity Experiments in European Grasslands",
         "ids": [
           "10.1126/science.286.5442.1123"
         ],
-        "reason": "Hector 等的欧洲草地多样性实验"
+        "reason": "Hector 等的欧洲草地多样性实验",
+        "maxRank": 10
       }
     ]
   },
@@ -186,14 +194,16 @@
         "ids": [
           "10.37188/cjlcd.2025-0222"
         ],
-        "reason": "直接研究医学图像分割的中文方法论文"
+        "reason": "核对这一中文分割论文能否被通用检索召回",
+        "maxRank": 10
       },
       {
         "title": "面向医学图像分割的边缘引导多重感知解码器",
         "ids": [
           "10.11834/jig.250251"
         ],
-        "reason": "直接研究医学图像分割的中文方法论文"
+        "reason": "直接研究医学图像分割的中文方法论文",
+        "maxRank": 10
       }
     ]
   },
@@ -216,7 +226,8 @@
         "reason": "期刊版刊于 2023 年，评测按期刊 DOI 匹配年份筛选",
         "filterIds": [
           "10.1109/tmi.2022.3230943"
-        ]
+        ],
+        "maxRank": 10
       }
     ]
   },
@@ -239,7 +250,8 @@
         "reason": "期刊标题查询对照医学影像宽主题下的年份筛选",
         "filterIds": [
           "10.1109/tmi.2022.3230943"
-        ]
+        ],
+        "maxRank": 10
       }
     ]
   },
@@ -250,9 +262,15 @@
     "papers": [
       {
         "title": "Minimum Wages and Employment: A Case Study of the Fast-Food Industry in New Jersey and Pennsylvania",
-        "ids": ["10.3386/w4509", "10.2307/2118030"],
+        "ids": [
+          "10.3386/w4509",
+          "10.2307/2118030"
+        ],
         "maxRank": 10,
-        "reason": "Card 和 Krueger 的原始研究，含 NBER 工作论文版本"
+        "reason": "明确验证可公开检索的 1993 年 NBER 工作论文版本",
+        "requiredIds": [
+          "10.3386/w4509"
+        ]
       }
     ]
   },
@@ -263,7 +281,11 @@
     "papers": [
       {
         "title": "Difference-in-Differences with multiple time periods",
-        "ids": ["10.1016/j.jeconom.2020.12.001", "10.2139/ssrn.3148250", "arxiv:1803.09015"],
+        "ids": [
+          "10.1016/j.jeconom.2020.12.001",
+          "10.2139/ssrn.3148250",
+          "arxiv:1803.09015"
+        ],
         "maxRank": 10,
         "reason": "多期处理下分组和时期处理效应的方法论文"
       }
@@ -276,7 +298,9 @@
     "papers": [
       {
         "title": "生态翻译学视角下中国古典诗歌英译的“三维转换”——以唐代边塞诗为例",
-        "ids": ["10.12677/ml.2020.84067"],
+        "ids": [
+          "10.12677/ml.2020.84067"
+        ],
         "maxRank": 10,
         "reason": "论文同时研究唐代边塞诗和生态翻译学，Crossref 提供中文原题"
       }
@@ -301,8 +325,66 @@
     "id": "empty",
     "field": "空结果对照",
     "query": "zzqxmv97nonexistent2203",
-    "sources": ["crossref"],
+    "sources": [
+      "crossref"
+    ],
     "empty": true,
     "papers": []
+  },
+  {
+    "id": "chinese-segmentation-synonym",
+    "field": "中文医学影像",
+    "query": "医学图像分割",
+    "sources": [
+      "crossref"
+    ],
+    "papers": [
+      {
+        "title": "面向医学图像分割的边缘引导多重感知解码器",
+        "ids": [
+          "10.11834/jig.250251"
+        ],
+        "maxRank": 10,
+        "reason": "用另一种中文表述验证同一目标论文"
+      }
+    ]
+  },
+  {
+    "id": "tcad-bibliographic",
+    "field": "集成电路",
+    "query": "OpenROAD",
+    "sources": [
+      "venue:tcad"
+    ],
+    "papers": [
+      {
+        "title": "OpeNPDN: A Neural-Network-Based Framework for Power Delivery Network Synthesis",
+        "ids": [
+          "10.1109/tcad.2021.3132554"
+        ],
+        "maxRank": 5,
+        "reason": "同刊题名零命中时，按书目字段恢复相关结果"
+      }
+    ],
+    "preset": "circuits"
+  },
+  {
+    "id": "lancet-title",
+    "field": "医学",
+    "query": "Global burden of bacterial antimicrobial resistance in 2019",
+    "sources": [
+      "venue:lancet"
+    ],
+    "papers": [
+      {
+        "title": "Global burden of bacterial antimicrobial resistance in 2019: a systematic analysis",
+        "ids": [
+          "10.1016/s0140-6736(21)02724-0"
+        ],
+        "maxRank": 3,
+        "reason": "验证指定期刊的目标 DOI"
+      }
+    ],
+    "preset": "medicine"
   }
 ]

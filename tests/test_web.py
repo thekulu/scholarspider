@@ -481,6 +481,17 @@ class TopicSearchTests(unittest.TestCase):
         })
         self.assertEqual(row["date"], "2023")
 
+    def test_crossref_chinese_synonym_retains_original_query_and_matching_titles(self):
+        first = {"title": ["医学影像的临床应用"], "doi": "10.1234/clinical"}
+        wanted = {"title": ["一种医学图像分割算法"], "doi": "10.1234/segmentation"}
+        noise = {"title": ["新型医疗器械"], "doi": "10.1234/noise"}
+        with mock.patch.object(web, "_crossref_rows", side_effect=[[first], [wanted, noise]]) as fetch:
+            rows = web.topic_search("医学影像分割", ["crossref"])["rows"]
+        self.assertEqual(fetch.call_args_list, [
+            mock.call("医学影像分割"), mock.call("医学图像分割", ("", ""), title_lookup=True),
+        ])
+        self.assertEqual([row["doi"] for row in rows], [wanted["doi"], first["doi"]])
+
     def test_date_filters_are_sent_to_openalex_and_crossref_before_pagination(self):
         years = ("2023", "2023")
         with mock.patch.object(web, "_http_json", return_value={}) as get:
@@ -606,6 +617,139 @@ class SuggestTests(unittest.TestCase):
 
 
 class MoreSourceTests(unittest.TestCase):
+    def test_provider_cooldown_blocks_other_crossref_calls(self):
+        import urllib.request
+
+        from web import provider_limits
+
+        url = "https://api.crossref.org/works"
+        error = urllib.error.HTTPError(url, 429, "rate limited", {"Retry-After": "60"}, None)
+        provider = provider_limits._Provider(threading.BoundedSemaphore(1))
+        with (
+            mock.patch.dict(provider_limits._PROVIDERS, {"api.crossref.org": provider}),
+            mock.patch("urllib.request.urlopen", side_effect=error) as fetch,
+        ):
+            for _ in range(2):
+                with self.assertRaises(urllib.error.HTTPError) as failed:
+                    provider_limits.read_response(urllib.request.Request(url), 5)
+                self.assertEqual(failed.exception.code, 429)
+        fetch.assert_called_once()
+
+    def test_openreview_conference_keeps_only_its_own_venue(self):
+        notes = [
+            {"title": "An ICLR poster", "venue": "ICLR 2025 poster"},
+            {"title": "A NeurIPS oral presentation", "venue": "NeurIPS 2025 Oral"},
+            {"title": "An ICLR workshop paper", "venue": "ICLR 2025 Workshop"},
+            {"title": "A NeurIPS submission", "venue": "NeurIPS 2025 Submitted"},
+            {"title": "A CoRR paper", "venue": "CoRR 2025"},
+        ]
+        for venue, expected in (("iclr", "An ICLR poster"), ("neurips", "A NeurIPS oral presentation")):
+            with (
+                self.subTest(venue=venue),
+                mock.patch.object(web, "_http_json", return_value={"message": {"items": []}}),
+                mock.patch.object(web, "_openreview_rows", side_effect=lambda *args: [dict(row) for row in notes]),
+            ):
+                row, = web.topic_search("representations", [f"venue:{venue}"])["rows"]
+                self.assertEqual((row["title"], row["site"]), (expected, f"venue:{venue}"))
+
+    def test_engineering_conference_excludes_other_proceedings_and_checks_pdf_license(self):
+        records = [
+            {"title": ["Chip placement"], "DOI": "10.1145/main",
+             "container-title": ["Proceedings of the 56th Annual Design Automation Conference 2019"],
+             "link": [{"URL": "https://publisher.example/subscription.pdf", "content-type": "application/pdf"}]},
+            {"title": ["Chip placement workshop"], "DOI": "10.1145/workshop",
+             "container-title": ["Workshop at the Design Automation Conference"]},
+            {"title": ["Chip placement in Asia"], "DOI": "10.1109/aspdac",
+             "container-title": ["2025 Asia and South Pacific Design Automation Conference (ASP-DAC)"]},
+        ]
+        with mock.patch.object(web, "_http_json", return_value={"message": {"items": records}}) as get:
+            result = web.topic_search("chip placement", ["venue:dac"])
+        row, = result["rows"]
+        self.assertEqual((row["site"], row["doi"], row["pdf_url"]), ("venue:dac", "https://doi.org/10.1145/main", ""))
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(get.call_args.args[0]).query)
+        self.assertEqual(params["query.container-title"], ["Design Automation Conference"])
+
+    def test_engineering_journal_filters_by_issn(self):
+        records = [{"title": ["A ring oscillator"], "DOI": "10.1109/jssc",
+                    "container-title": ["IEEE Journal of Solid-State Circuits"],
+                    "license": [{"URL": "https://creativecommons.org/licenses/by/4.0/"}],
+                    "link": [{"URL": "https://publisher.example/open.pdf", "content-type": "application/pdf"}]}]
+        with mock.patch.object(web, "_http_json", return_value={"message": {"items": records}}) as get:
+            row, = web.topic_search("ring oscillator", ["venue:jssc"])["rows"]
+        self.assertEqual(row["pdf_url"], "https://publisher.example/open.pdf")
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(get.call_args.args[0]).query)
+        self.assertEqual(params["filter"], ["issn:0018-9200"])
+
+    def test_journal_retries_zero_titles_with_same_issn_and_years(self):
+        item = {"title": ["OpeNPDN"], "DOI": "10.1109/tcad.2021.3132554"}
+        with mock.patch.object(web, "_http_json", side_effect=[{}, {"message": {"items": [item]}}]) as fetch:
+            row, = web.topic_search("OpenROAD", ["venue:tcad"], years=("2022", "2022"))["rows"]
+        self.assertEqual(row["title"], "OpeNPDN")
+        first, second = (
+            urllib.parse.parse_qs(urllib.parse.urlsplit(call.args[0]).query)
+            for call in fetch.call_args_list
+        )
+        self.assertEqual(first["filter"], second["filter"])
+        self.assertEqual(first["query.title"], second["query"])
+
+    def test_journal_uses_issn_and_year_range_with_alternate_container_title(self):
+        item = {"title": ["Blood pressure control"], "DOI": "10.1001/example", "type": "journal-article",
+                "container-title": ["JAMA: The Journal of the American Medical Association"],
+                "issued": {"date-parts": [[2020]]}, "published-print": {"date-parts": [[2021]]}}
+        with mock.patch.object(web, "_http_json", return_value={"message": {"items": [item]}}) as get:
+            row, = web.topic_search("blood pressure", ["venue:jama"], years=("2021", "2021"))["rows"]
+        self.assertEqual(row["site"], "venue:jama")
+        self.assertEqual(row["venue"], item["container-title"][0])
+        self.assertEqual(row["date"], "2021")
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(get.call_args.args[0]).query)
+        self.assertEqual(params["filter"], ["issn:0098-7484,from-pub-date:2021-01-01,until-pub-date:2021-12-31"])
+        self.assertEqual(params["query.title"], ["blood pressure"])
+
+    def test_journal_prefers_live_records_and_reports_cached_fallback_as_partial(self):
+        from web import venue_index
+
+        item = {"title": ["A historical Lancet paper"], "DOI": "10.1016/historical",
+                "container-title": ["The Lancet"]}
+        cached = {"title": "A recent Lancet paper", "site": "venue:lancet", "doi": "10.1016/recent",
+                  "pdf_url": "https://publisher.example/subscription.pdf"}
+        with (
+            mock.patch.object(venue_index, "journal_db", return_value=Path(__file__)),
+            mock.patch.object(venue_index, "search_index", side_effect=lambda *args: [dict(cached)]),
+            mock.patch.object(web, "_http_json", side_effect=[{"message": {"items": [item]}}, OSError("timeout")]),
+        ):
+            live = web.topic_search("Lancet", ["venue:lancet"])
+            partial = web.topic_search("Lancet", ["venue:lancet"])
+        self.assertEqual([row["title"] for row in live["rows"]], [item["title"][0]])
+        self.assertEqual([row["title"] for row in partial["rows"]], [cached["title"]])
+        self.assertEqual(partial["rows"][0]["pdf_url"], "")
+        self.assertEqual(partial["source_status"], {"venue:lancet": "partial"})
+
+    def test_chinese_topic_queries_a_selected_chinese_journal(self):
+        item = {"title": ["医学图像分割"], "DOI": "10.11834/example",
+                "container-title": ["Journal of Image and Graphics"]}
+        with mock.patch.object(web, "_http_json", return_value={"message": {"items": [item]}}) as get:
+            result = web.topic_search("医学图像分割", ["venue:jig", "venue:nejm"])
+        self.assertEqual(result["sources"], ["venue:jig"])
+        self.assertEqual(result["skipped_sources"], ["venue:nejm"])
+        self.assertEqual(result["rows"][0]["title"], "医学图像分割")
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(get.call_args.args[0]).query)
+        self.assertEqual(params["query.title"], ["医学图像分割"])
+        self.assertEqual(params["filter"], ["issn:1006-8961"])
+
+    def test_sigcomm_excludes_imc_and_poster_proceedings(self):
+        items = [
+            {"title": [title], "container-title": [container]}
+            for title, container in (
+                ("Data Center TCP", "Proceedings of the ACM SIGCOMM 2010 conference"),
+                ("A network paper", "Proceedings of the 2014 ACM conference on SIGCOMM"),
+                ("IMC paper", "Proceedings of the 10th ACM SIGCOMM conference on Internet measurement"),
+                ("Poster", "Proceedings of the ACM SIGCOMM 2024 Conference: Posters and Demos"),
+            )
+        ]
+        with mock.patch.object(web, "_http_json", return_value={"message": {"items": items}}):
+            rows = web.topic_search("networks", ["venue:sigcomm"])["rows"]
+        self.assertEqual({row["title"] for row in rows}, {"Data Center TCP", "A network paper"})
+
     def test_europepmc_maps_pmcid_pdf_and_doi(self):
         payload = {"resultList": {"result": [{
             "title": "A biomedical paper", "pubYear": "2024", "citedByCount": 3,

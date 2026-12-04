@@ -1,3 +1,4 @@
+import venueCatalog from "./venue-catalog.json" with { type: "json" };
 import { locale, t } from "./i18n.js";
 
 /* 检索结果、论文详情和 RIS 导出。 */
@@ -333,25 +334,14 @@ const VENUE_SITE_LABELS = {
   "crossref": "Crossref",
   "arxiv": "arXiv",
   "pubmed": "PubMed",
+  "europepmc": "Europe PMC",
+  "inspire": "INSPIRE",
+  "ads": "ADS",
+  "nber": "NBER",
   "semantic-scholar": "Semantic Scholar",
   "cnki": "知网",
   "wanfang": "万方",
   "cqvip": "维普",
-  "venue:nature": "Nature",
-  "venue:science": "Science",
-  "venue:cell": "Cell",
-  "venue:nejm": "NEJM",
-  "venue:lancet": "Lancet",
-  "venue:jama": "JAMA",
-  "venue:prl": "PRL",
-  "venue:aer": "AER",
-  "venue:cvpr": "CVPR",
-  "venue:iccv": "ICCV",
-  "venue:eccv": "ECCV",
-  "venue:neurips": "NeurIPS",
-  "venue:icml": "ICML",
-  "venue:iclr": "ICLR",
-  "venue:acl": "ACL",
   "acl-index": "ACL 索引",
   "cvf-index": "CVF 索引",
   "pmlr-index": "PMLR 索引",
@@ -361,8 +351,8 @@ const VENUE_SITE_LABELS = {
   "zbmath": "zbMATH",
 };
 
-function siteLabel(site) {
-  return t(VENUE_SITE_LABELS[site] || site);
+export function siteLabel(site) {
+  return t(venueCatalog.venues[site]?.label || VENUE_SITE_LABELS[site] || site);
 }
 
 function typeLabel(value) {

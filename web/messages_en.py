@@ -71,6 +71,7 @@ ENGLISH = {
     "检索未完成": "Search incomplete",
     "没有找到论文": "No papers found",
     "--save 必须是当前清单里的论文序号": "--save must refer to a paper number in the displayed results",
+    "以 JSON 输出检索结果": "Output search results as JSON",
     "已收藏 %s": "Saved %s",
     "检索学术论文": "Search academic papers",
     "按主题、论文标题或 DOI 检索": "Search by topic, paper title, or DOI",

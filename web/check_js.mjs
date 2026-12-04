@@ -72,7 +72,7 @@ async function stagingCopy() {
   await mkdir(dir);
   await writeFile(join(root, "package.json"), '{"type":"module"}', "utf8");
   for (const name of await readdir(SRC)) {
-    if (name.endsWith(".js")) await copyFile(join(SRC, name), join(dir, name));
+    if (/\.(js|json)$/.test(name)) await copyFile(join(SRC, name), join(dir, name));
   }
   return { root, dir };
 }
