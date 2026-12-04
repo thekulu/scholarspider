@@ -23,6 +23,11 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"  FAIL {name}" + (f" — {detail}" if detail else ""))
 
 
+def choose_display_option(driver, menu_id: str, value: str) -> None:
+    driver.find_element(By.CSS_SELECTOR, f"#{menu_id} summary").click()
+    driver.find_element(By.CSS_SELECTOR, f"#{menu_id} button[value='{value}']").click()
+
+
 def check_source_layout(driver) -> None:
     for width in (1474, 1180, 1024):
         driver.set_window_size(width, 950)
@@ -72,21 +77,27 @@ def run(driver, port: int) -> None:
     previous.click()
     check("可以翻回上一页", page_number.text == "Page 6 of 7")
     driver.find_element(By.ID, "help-close").click()
-    language = driver.find_element(By.ID, "ui-language")
-    text_size = driver.find_element(By.ID, "ui-text-size")
-    check("语言和字号是顶栏上两个直接可用的控件",
-          language.is_displayed() and text_size.is_displayed()
-          and driver.find_element(By.CSS_SELECTOR, "label[for='ui-language']").text == "Language"
-          and driver.find_element(By.CSS_SELECTOR, "label[for='ui-text-size']").text == "Text size")
-    Select(language).select_by_value("zh-CN")
-    Select(text_size).select_by_value("extra-large")
+    language = driver.find_element(By.CSS_SELECTOR, "#ui-language summary")
+    text_size = driver.find_element(By.CSS_SELECTOR, "#ui-text-size summary")
+    check("语言和字号是两个独立的下拉菜单",
+          language.text == "Language" and text_size.text == "Text size"
+          and not driver.find_element(By.CSS_SELECTOR, "#ui-language button[value='en']").is_displayed()
+          and not driver.find_element(By.CSS_SELECTOR, "#ui-text-size button[value='standard']").is_displayed())
+    language.click()
+    text_size.click()
+    check("打开字号菜单会收起语言菜单",
+          not driver.find_element(By.CSS_SELECTOR, "#ui-language button[value='en']").is_displayed())
+    text_size.send_keys(Keys.ESCAPE)
+    choose_display_option(driver, "ui-language", "zh-CN")
+    choose_display_option(driver, "ui-text-size", "extra-large")
     driver.refresh()
     WebDriverWait(driver, 5).until(
         lambda d: d.find_element(By.TAG_NAME, "html").get_dom_attribute("lang") == "zh-CN")
     check("刷新后记住语言和字号",
-          driver.find_element(By.ID, "ui-language").get_attribute("value") == "zh-CN"
+          driver.find_element(By.CSS_SELECTOR,
+                              "#ui-language button[value='zh-CN']").get_dom_attribute("aria-pressed") == "true"
           and driver.find_element(By.TAG_NAME, "html").get_dom_attribute("data-text-size") == "extra-large")
-    Select(driver.find_element(By.ID, "ui-text-size")).select_by_value("standard")
+    choose_display_option(driver, "ui-text-size", "standard")
 
     check("搜索框在第一屏",
           driver.find_element(By.ID, "topic").is_displayed())
@@ -173,6 +184,16 @@ def run(driver, port: int) -> None:
             check("点右上角关闭历史记录", modal.get_dom_attribute("open") is None)
             trigger.click()
             WebDriverWait(driver, 5).until(lambda _: modal.get_dom_attribute("open") is not None)
+        else:
+            summary = driver.find_element(By.CSS_SELECTOR, "#library-actions summary")
+            backup = driver.find_element(By.ID, "library-backup")
+            check("收藏夹默认收起导出和备份操作", not backup.is_displayed())
+            summary.click()
+            check("收藏夹操作菜单可用",
+                  backup.is_displayed() and driver.find_element(By.ID, "library-restore").is_displayed())
+            summary.send_keys(Keys.ESCAPE)
+            check("第一次 Esc 只收起收藏夹操作菜单",
+                  not backup.is_displayed() and modal.get_dom_attribute("open") is not None)
         body.send_keys(Keys.ESCAPE)
         WebDriverWait(driver, 5).until(lambda _: modal.get_dom_attribute("open") is None)
         check(f"Esc 可以关闭 {dialog}", modal.get_dom_attribute("open") is None)
@@ -204,7 +225,7 @@ def run(driver, port: int) -> None:
     check_source_layout(driver)
 
     driver.set_window_size(400, 700)
-    Select(driver.find_element(By.ID, "ui-text-size")).select_by_value("extra-large")
+    choose_display_option(driver, "ui-text-size", "extra-large")
     help_btn.click()
     WebDriverWait(driver, 5).until(lambda d: d.find_element(By.ID, "help-next").is_displayed())
     check("窄窗口和特大字号下仍可翻页",

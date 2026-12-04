@@ -50,7 +50,7 @@ The command-line options below cover batch searches, browser sources, and file e
 5. Use **Save** beside a paper, then open **Library** in the upper-right corner. **Search history** beside it keeps the most recent sources and year range for each query. Choose an entry to search again with those settings.
 6. Use **Export RIS** to export the filtered list for Zotero. To keep a record of how you found the papers, choose **Export search record** to save the year range, source outcomes, and list of papers.
 
-In **Library**, choose **Export RIS** to export all saved papers. Before upgrading or moving to another computer, back up your library and history from the same dialog, then restore the backup in the new project. Restore adds missing entries and keeps the tags and notes of existing entries.
+Open **Actions** in the **Library** and choose **Export RIS** to export all saved papers. Before upgrading or moving to another computer, use the same menu to back up your library and history, then restore the backup in the new project. Restore adds missing entries and keeps the tags and notes of existing entries.
 
 Changing the year range refreshes the search with sources that support year limits and filters the results. Journal articles use the issue year when that metadata is available.
 

@@ -591,7 +591,7 @@ function renderLibrary() {
   const items = listLibrary();
   $("library-export").disabled = !items.length;
   if (!items.length) {
-    body.append(el("p", { class: "hint", text: t("收藏夹是空的。结果行点“收藏”即可加入。") }));
+    body.append(el("p", { class: "library-empty", text: t("尚无收藏。点论文旁的「收藏」即可添加。") }));
     return;
   }
   for (const entry of items) {
@@ -664,7 +664,7 @@ function wireLibrary() {
       toast(error instanceof SyntaxError ? t("收藏备份格式无效") : error.message, "err");
     }
   });
-  $("library-ok")?.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => { $("library-actions").open = false; });
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
   });
@@ -810,6 +810,30 @@ function wireHelp() {
   });
 }
 
+function wireDropdowns() {
+  const dropdowns = $$(".dropdown");
+  for (const dropdown of dropdowns) {
+    const summary = dropdown.querySelector("summary");
+    const close = () => {
+      dropdown.open = false;
+      summary.focus();
+    };
+    dropdown.addEventListener("click", (event) => {
+      if (event.target.closest(".dropdown-panel button")) close();
+    });
+    dropdown.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !dropdown.open) return;
+      event.preventDefault();
+      close();
+    });
+  }
+  document.addEventListener("pointerdown", (event) => {
+    for (const dropdown of dropdowns) {
+      if (!dropdown.contains(event.target)) dropdown.open = false;
+    }
+  });
+}
+
 function wireDisplaySettings() {
   const language = $("ui-language");
   const textSize = $("ui-text-size");
@@ -822,24 +846,32 @@ function wireDisplaySettings() {
   const save = (key, value) => {
     try { localStorage.setItem(key, value); } catch { /* Keep the setting for this page. */ }
   };
+  const markSelected = (menu, value) => {
+    for (const option of $$("button[value]", menu)) {
+      option.setAttribute("aria-pressed", String(option.value === value));
+    }
+  };
   const applyLanguage = (value) => {
     setLanguage(value);
-    language.value = locale();
+    markSelected(language, locale());
     showLanguage();
   };
   const applySize = (value) => {
-    textSize.value = value === "large" || value === "extra-large" ? value : "standard";
-    document.documentElement.dataset.textSize = textSize.value;
+    const size = value === "large" || value === "extra-large" ? value : "standard";
+    markSelected(textSize, size);
+    document.documentElement.dataset.textSize = size;
   };
   applyLanguage(read(languageKey));
   const resultLanguage = $("result-language");
   resultLanguage.value = defaultResultLanguage();
   applySize(read(sizeKey));
-  language.addEventListener("change", () => {
+  language.addEventListener("click", (event) => {
+    const option = event.target.closest("button[value]");
+    if (!option) return;
     const followsDefault = resultLanguage.value === defaultResultLanguage();
-    applyLanguage(language.value);
+    applyLanguage(option.value);
     if (followsDefault) resultLanguage.value = defaultResultLanguage();
-    save(languageKey, language.value);
+    save(languageKey, locale());
     applyTheme(state.theme);
     updateConnectionLabel();
     updateSearchButton();
@@ -857,9 +889,11 @@ function wireDisplaySettings() {
     renderServiceLog();
     hideSuggestions();
   });
-  textSize.addEventListener("change", () => {
-    applySize(textSize.value);
-    save(sizeKey, textSize.value);
+  textSize.addEventListener("click", (event) => {
+    const option = event.target.closest("button[value]");
+    if (!option) return;
+    applySize(option.value);
+    save(sizeKey, option.value);
   });
 }
 
@@ -993,6 +1027,7 @@ function wireShortcuts() {
 
 async function boot() {
   wireDisplaySettings();
+  wireDropdowns();
   applyTheme(preferredTheme());
   wireClosePage();
   wireHelp();
