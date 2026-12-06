@@ -5,7 +5,7 @@
 **在本机检索、整理和导出学术论文**<br>
 Search, organize, and export academic papers from your desktop.
 
-**[下载 Windows 版 · Download for Windows](https://github.com/thekulu/scholarspider/releases/latest/download/ScholarSpider-v0.1.0-Windows-x64.zip)**
+**[下载 Windows 版 · Download for Windows](https://github.com/thekulu/scholarspider/releases/download/v0.1.0/ScholarSpider-v0.1.0-Windows-x64.zip)**
 
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3975c6?style=flat-square)](#start) [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-315a77?style=flat-square)](#terminal) [![MIT 许可证 / MIT License](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81%20%2F%20License-MIT-32795b?style=flat-square)](LICENSE)
 
