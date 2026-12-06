@@ -1371,7 +1371,7 @@ class HttpTests(unittest.TestCase):
 
     def test_static_serving_cannot_walk_out_of_the_directory(self):
         for path in ("/js/../../server.py", "/%2e%2e/%2e%2e/server.py",
-                     "/../academic_spider.py", "/js/..%2f..%2fAGENTS.md"):
+                     "/../academic_spider.py", "/js/..%2f..%2fREADME.md"):
             with self.assertRaises(HTTPError) as caught:
                 self._get(path)
             self.assertEqual(caught.exception.code, 404, path)
@@ -1385,7 +1385,7 @@ class HttpTests(unittest.TestCase):
         # HttpTests has no output directory at all, so any name must fail --
         # and it must fail as a client error, not by reading the checkout.
         with self.assertRaises(HTTPError) as caught:
-            self._get("/api/file?name=..%2F..%2FAGENTS.md&dir=")
+            self._get("/api/file?name=..%2F..%2FREADME.md&dir=")
         self.assertIn(caught.exception.code, (400, 404))
 
     def test_a_file_request_without_a_name_is_refused(self):
@@ -2014,13 +2014,13 @@ class HttpRouteTests(unittest.TestCase):
             code=400)["error"])
 
     def test_file_outside_the_runs_root_is_refused(self):
-        self._refused("GET", f"/api/file?name=AGENTS.md&dir="
+        self._refused("GET", f"/api/file?name=README.md&dir="
                              f"{urllib.parse.quote(str(Path(self._tmp.name)))}",
                       code=400)
 
     def test_a_traversing_file_name_cannot_escape_the_run(self):
         self.assertIn("越界", self._refused(
-            "GET", f"/api/file?name=../../AGENTS.md&dir="
+            "GET", f"/api/file?name=../../README.md&dir="
                    f"{urllib.parse.quote(str(self.run_dir))}", code=400)["error"])
 
     def test_a_missing_file_is_a_404(self):

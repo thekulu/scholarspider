@@ -3,7 +3,7 @@
 These are the functions that turn a rendered result page into rows.  They are the
 ones that go quiet when a site changes its markup: a broken parser does not
 raise, it returns zero rows, and zero rows reads as "this site does not have that
-paper" -- which is exactly the false report AGENTS.md warns about.
+paper".
 
 None of them need a browser to test.  ``extract_wanfang``, ``extract_cqvip`` and
 ``extract_structured_rows`` take a driver and call ``execute_script`` on it; the

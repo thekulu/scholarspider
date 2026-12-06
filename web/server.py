@@ -2404,7 +2404,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "目录不在允许范围内")
         target = (base / name).resolve()
         # The resolved path must still be inside the run directory: a name like
-        # "../../AGENTS.md" would otherwise read anything on disk.
+        # Resolve the path before checking that it stays inside the run directory.
         if base not in target.parents and target.parent != base:
             return self._error(400, "路径越界")
         download = (query.get("download") or ["0"])[0] in ("1", "true")

@@ -40,6 +40,9 @@ probes/*.json
 # Your own defaults file.  The .example beside it is the committed one.
 spider.toml
 
-# Unrelated work that happens to share this folder.
-ctf_lab/
-ctf_lab_output/
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx

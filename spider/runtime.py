@@ -345,7 +345,7 @@ _PACE_LOCK = threading.Lock()
 # 子进程）自然重置。
 #
 # 用**可变集合**而不是会重绑定的变量：`from .runtime import _THROTTLED_HOSTS`
-# 拿到的是同一个对象，各层 `.add()` / `in` 都看得见（见 AGENTS.md 的活全局规则）。
+# 拿到的是同一个对象，各层 `.add()` / `in` 都看得见。
 _THROTTLED_HOSTS: set[str] = set()
 
 

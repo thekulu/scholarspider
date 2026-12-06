@@ -7,43 +7,14 @@ Search, organize, and export academic papers from your desktop.
 
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3975c6?style=flat-square)](#start) [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-315a77?style=flat-square)](#terminal) [![MIT 许可证 / MIT License](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81%20%2F%20License-MIT-32795b?style=flat-square)](LICENSE)
 
-**[中文](#zh) ｜ [快速开始](#start) · [AI 提示词](#ai) · [终端用法](#terminal) · [配置与测试](#reference)**<br>
-**[English](#en) ｜ [Quick Start](#start-en) · [AI Prompts](#ai-en) · [Terminal Usage](#terminal-en) · [Configuration &amp; Tests](#reference)**
+**[中文](#zh) ｜ [快速开始](#start) · [终端用法](#terminal) · [配置与测试](#reference)**<br>
+**[English](#en) ｜ [Quick Start](#start-en) · [Terminal Usage](#terminal-en) · [Configuration &amp; Tests](#reference)**
 
 <a href="web/static/readme-banner.png"><img src="web/static/readme-banner.png" width="900" alt="ScholarSpider 的 Windows 界面展示论文检索结果、筛选、收藏和 PDF 入口 / ScholarSpider on Windows showing paper search results, filters, and Save and PDF actions"></a>
 
 </div>
 
 <a name="zh"></a>
-<a name="ai"></a>
-
-## 交给 AI
-
-在 Codex、Claude Code 或 OpenCode 中打开 ScholarSpider 项目目录，复制下面任一段。 [English prompts](#ai-en)
-
-### 帮我安装并验收
-
-```text
-请在当前项目目录安装并运行 ScholarSpider。先读 README.md 和 AGENTS.md，
-按本机环境选择启动方式。在 64 位 Windows 上优先启动 ScholarSpider.exe。
-如果需要手动启动，用 Python 3.11 或更新版本安装项目，再运行 python -m web.server --open。
-
-用 DOI 10.1038/nature14539 验证检索，核对返回的论文标题和 DOI。
-验收后告诉我可打开的本机地址、实际运行的命令和结果。
-如果某个来源限流或超时，请标出来源和错误。
-```
-
-### 帮我检索论文
-
-```text
-请用 ScholarSpider 查找 2019 年以来研究交错处理与异质处理效应的
-多期双重差分论文。用终端的 search --json 查看论文和各来源状态，
-从返回结果中挑 5 篇与问题最相关的论文。
-
-给出题名、年份、刊会、DOI 或原文链接，并用一句话说明每篇的相关性。
-遇到来源超时、限流或有效零命中时，分别说明实际情况。
-```
-
 <a name="start"></a>
 
 ## 快速开始
@@ -110,38 +81,6 @@ scholarspider search "Attention Is All You Need"
 <a name="en"></a>
 
 ## English
-
-<a name="ai-en"></a>
-
-### Prompts for AI agents
-
-Open the ScholarSpider folder in Codex, Claude Code, or OpenCode and paste one of these prompts.
-
-**Set up and verify ScholarSpider**
-
-```text
-Set up and run ScholarSpider in this folder. Read README.md and AGENTS.md
-and choose the startup method for this machine. On 64-bit Windows, start
-ScholarSpider.exe. For manual setup, install with Python 3.11 or newer,
-then run python -m web.server --open.
-
-Search for DOI 10.1038/nature14539 and verify the returned title and DOI.
-Report the local URL, the commands you actually ran, and the result.
-If a source times out or rate-limits the search, report the source and error.
-```
-
-**Find papers on a research topic**
-
-```text
-Use ScholarSpider to find papers from 2019 onward on staggered treatment
-adoption and heterogeneous treatment effects in difference-in-differences.
-Use search --json to inspect the papers and source outcomes, then select
-the five most relevant papers from the returned results.
-
-Give the title, year, venue, DOI or original link, and one sentence on
-relevance for each paper. Report source timeouts, rate limits, and completed
-searches with zero matches separately when they occur.
-```
 
 <a name="start-en"></a>
 
