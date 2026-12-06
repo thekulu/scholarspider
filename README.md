@@ -5,6 +5,8 @@
 **在本机检索、整理和导出学术论文**<br>
 Search, organize, and export academic papers from your desktop.
 
+**[下载 Windows 版 · Download for Windows](https://github.com/thekulu/scholarspider/releases/latest/download/ScholarSpider-v0.1.0-Windows-x64.zip)**
+
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3975c6?style=flat-square)](#start) [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-315a77?style=flat-square)](#terminal) [![MIT 许可证 / MIT License](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81%20%2F%20License-MIT-32795b?style=flat-square)](LICENSE)
 
 **[中文](#zh) ｜ [快速开始](#start) · [终端用法](#terminal) · [配置与测试](#reference)**<br>
@@ -19,7 +21,7 @@ Search, organize, and export academic papers from your desktop.
 
 ## 快速开始
 
-1. 在 GitHub 选择 **Code → Download ZIP**，解压整个项目文件夹。
+1. 从 [GitHub Releases](https://github.com/thekulu/scholarspider/releases/latest) 下载 **Windows x64 ZIP**，解压整个文件夹。
 2. 在 **64 位 Windows 10 或 11** 上双击 **ScholarSpider.exe**。应用会准备内置 Python 并打开搜索窗口。如果提示缺少 WebView2，安装后再次双击。 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 3. 输入主题、论文标题或 DOI。试试 `Attention Is All You Need`，或在 **Help** 里点击一个与你学科相关的示例。
 
@@ -37,7 +39,7 @@ Search, organize, and export academic papers from your desktop.
 
 ## 用终端检索
 
-安装 Python 3.11 或更新版本，在项目目录打开 PowerShell。终端与网页共用检索来源、收藏夹和历史记录。 [下载 Python](https://www.python.org/downloads/)
+如果尚未下载项目，在 GitHub 仓库选择 **Code → Download ZIP** 并解压源码。安装 Python 3.11 或更新版本，在解压后的项目目录打开 PowerShell。终端与网页共用检索来源、收藏夹和历史记录。 [下载 Python](https://www.python.org/downloads/)
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
@@ -86,7 +88,7 @@ scholarspider search "Attention Is All You Need"
 
 ### Start on Windows
 
-On **64-bit Windows 10 or 11**, choose **Code → Download ZIP** on GitHub, extract the project, and double-click **ScholarSpider.exe**. It opens the search window using its bundled Python runtime. If the launcher prompts for WebView2, install it and open the app again. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+On **64-bit Windows 10 or 11**, download the **Windows x64 ZIP** from [GitHub Releases](https://github.com/thekulu/scholarspider/releases/latest), extract the entire folder, and double-click **ScholarSpider.exe**. It opens the search window using its bundled Python runtime. If the launcher prompts for WebView2, install it and open the app again. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 
 Try `Attention Is All You Need`, paste a DOI, or choose an example under **Help**. Use **Text size** in the top bar to adjust the display.
 
@@ -104,7 +106,7 @@ Try `Attention Is All You Need`, paste a DOI, or choose an example under **Help*
 
 ### Use the terminal
 
-Install Python 3.11 or later and open PowerShell in the project folder. The terminal shares sources, saved papers, and search history with the web app. [Download Python](https://www.python.org/downloads/)
+If you haven't downloaded the project, choose **Code → Download ZIP** in the GitHub repository and extract the source. Install Python 3.11 or later and open PowerShell in the extracted project folder. The terminal shares sources, saved papers, and search history with the web app. [Download Python](https://www.python.org/downloads/)
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
