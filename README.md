@@ -5,14 +5,16 @@
 **在本机检索、整理和导出学术论文**<br>
 Search, organize, and export academic papers from your desktop.
 
-[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3975c6?style=flat-square)](#start) [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-315a77?style=flat-square)](#terminal) [![MIT License](https://img.shields.io/badge/License-MIT-32795b?style=flat-square)](LICENSE)
+[![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3975c6?style=flat-square)](#start) [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-315a77?style=flat-square)](#terminal) [![MIT 许可证 / MIT License](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81%20%2F%20License-MIT-32795b?style=flat-square)](LICENSE)
 
-**[快速开始](#start) · [AI Prompt](#ai) · [终端用法](#terminal) · [English](#en) · [配置与测试](#reference)**
+**[中文](#zh) ｜ [快速开始](#start) · [AI 提示词](#ai) · [终端用法](#terminal) · [配置与测试](#reference)**<br>
+**[English](#en) ｜ [Quick Start](#start-en) · [AI Prompts](#ai-en) · [Terminal Usage](#terminal-en) · [Configuration &amp; Tests](#reference)**
 
-<a href="web/static/readme-banner.png"><img src="web/static/readme-banner.png" width="900" alt="ScholarSpider shows paper search results, filters, and Save and PDF actions in the Windows app"></a>
+<a href="web/static/readme-banner.png"><img src="web/static/readme-banner.png" width="900" alt="ScholarSpider 的 Windows 界面展示论文检索结果、筛选、收藏和 PDF 入口 / ScholarSpider on Windows showing paper search results, filters, and Save and PDF actions"></a>
 
 </div>
 
+<a name="zh"></a>
 <a name="ai"></a>
 
 ## 交给 AI
@@ -42,7 +44,6 @@ Search, organize, and export academic papers from your desktop.
 遇到来源超时、限流或有效零命中时，分别说明实际情况。
 ```
 
-<a name="zh"></a>
 <a name="start"></a>
 
 ## 快速开始
@@ -142,6 +143,8 @@ relevance for each paper. Report source timeouts, rate limits, and completed
 searches with zero matches separately when they occur.
 ```
 
+<a name="start-en"></a>
+
 ### Start on Windows
 
 On **64-bit Windows 10 or 11**, choose **Code → Download ZIP** on GitHub, extract the project, and double-click **ScholarSpider.exe**. It opens the search window using its bundled Python runtime. If the launcher prompts for WebView2, install it and open the app again. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
@@ -157,6 +160,8 @@ Try `Attention Is All You Need`, paste a DOI, or choose an example under **Help*
 | **Search and filter** | Choose a subject preset or combine sources yourself. Filter results by language, year, full venue name, publication type, or PDF availability. |
 | **Sort and read** | Sort by relevance, date, citations, journal impact factor, or title. Use the arrow button to reverse the order. Open a paper for its abstract and available full-text links. |
 | **Save and export** | Use **Library** to keep papers, notes, groups, and tags. Choose **Select** to organize or delete several entries at once. Use **Export → RIS** for Zotero, or export the search record to keep the query, source outcomes, and paper list. |
+
+<a name="terminal-en"></a>
 
 ### Use the terminal
 
