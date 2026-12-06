@@ -16,6 +16,8 @@ internal static class ScholarSpiderLauncher
     {
         try
         {
+            AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+            AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             string script = Path.Combine(Root, "web", "_launch.py");
             if (!File.Exists(script))
                 throw new InvalidOperationException("请将 ScholarSpider.exe 放在完整的项目目录中。");

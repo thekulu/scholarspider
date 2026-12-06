@@ -11,6 +11,7 @@ import sys
 import time
 from ctypes import wintypes
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import requests
 import websocket
@@ -150,7 +151,11 @@ def verify():
     # address by other runs can reconnect and count as additional windows.
     service_port = choose_port(reversed(range(server.DEFAULT_PORT, server.DEFAULT_PORT + server.PORT_SCAN)))
     port = choose_port()
-    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}"}
+    # WebView2 shares one browser process per profile. The basic launcher check
+    # uses the default profile without a debugging port.
+    profile = TemporaryDirectory(prefix="ScholarSpider-window-", ignore_cleanup_errors=True)
+    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}",
+           "WEBVIEW2_USER_DATA_FOLDER": profile.name}
     processes = []
     try:
         fixture, endpoint = start_fixture(service_port, processes)
@@ -264,6 +269,7 @@ def verify():
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=6)
+        profile.cleanup()
 
 
 def serve_fixture(port, without_page_script=False):
