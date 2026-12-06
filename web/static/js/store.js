@@ -12,6 +12,7 @@ export const state = {
   timer: null,
   resultsDir: null,
   connected: false,
+  serviceUnavailable: false,
   results: null,
   notices: [],
   searchMeta: null,
@@ -23,6 +24,7 @@ export function searchRunning() {
 }
 
 export function canStartSearch(topic) {
+  if (state.serviceUnavailable) return false;
   if (state.browserJobRunning || state.browserJobPending || state.mergeMode) return false;
   return !state.apiSearchRunning || Boolean(topic && topic !== state.searchMeta?.query);
 }

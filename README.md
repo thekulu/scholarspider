@@ -39,7 +39,7 @@ py -3 -m web.server --open
 
 > **首次启动默认英文界面。** 点顶栏 **Language → 简体中文** 可切换，应用会记住所选的界面语言。
 >
-> **论文语言有单独的筛选项。** 英文界面默认选 **English only**，简体中文界面默认选 **全部语言**。两种界面都能用中文检索。在英文界面查中文论文时，在结果区选 **Chinese only** 或 **All languages**。窄屏下先展开 **Filters**。
+> **网页和终端默认显示全部论文语言。** 英文界面把英文论文排在前面，简体中文界面把中文和英文论文排在前面。其他语言始终排在末尾。需要只看某种语言时，可使用网页的结果筛选或终端的 `--language`。
 
 | 要做什么 | 在哪里操作 |
 | --- | --- |
@@ -80,35 +80,14 @@ py -3 -m web.server --open
 
 ## 用终端检索
 
-如果尚未下载项目，在 GitHub 仓库选择 **Code → Download ZIP** 并解压源码。安装 Python 3.11 或更新版本，在解压后的项目目录打开 PowerShell。终端与网页共用检索来源、收藏夹和历史记录。 [下载 Python](https://www.python.org/downloads/)
+在项目目录打开 PowerShell，使用 Python 3.11 或更新版本安装后启动。直接输入主题、论文标题或 DOI。终端和网页共用收藏与检索历史。
 
 ```powershell
-$env:PYTHONIOENCODING = 'utf-8'
 py -3 -m pip install .
-scholarspider search "Attention Is All You Need"
+scholarspider
 ```
 
-终端提示默认用英文，文本结果默认只显示英文论文。在 PowerShell 设置 `$env:SCHOLARSPIDER_LANG = 'zh-CN'` 后，提示切换为简体中文，文本结果默认显示全部语言。`--json` 默认返回全部语言。无论用哪种输出，`--language zh`、`--language en` 或 `--language all` 都可以明确指定论文语言。
-
-| 想做的事 | 命令 |
-| --- | --- |
-| 从医学学科包检索并导出 RIS | `scholarspider search "blood pressure" --subject medicine --ris papers.ris` |
-| 重跑第一条历史检索 | `scholarspider history --rerun 1` |
-| 给收藏中的第 1、2 篇分组并加标签 | `scholarspider library --organize 1 2 --group "待读" --add-tag methods` |
-| 删除收藏中的第 1、2 项 | `scholarspider library --delete 1 2` |
-
-<details>
-<summary>筛选、批量检索与备份</summary>
-
-- `--sites venue:nejm,venue:jama` 可按指定期刊检索，`--sites pubmed,crossref` 可组合公开数据库。查 **OpenROAD** 可用 `--sites venue:dac,venue:iccad`。学科包会应用一组推荐选项，选择 **全学科** 会勾选所有可用来源。
-- `--filter`、`--venue`、`--type`、`--language` 和 `--pdf` 用于筛选。`--year-from 2020 --year-to 2025` 可限定年份，范围为 1900 年至启动时的本机年份。`--sort jif --direction asc` 按影响因子升序排列，缺失值排在末尾。`--limit 5` 限制显示条数，`--save 1` 收藏第 1 条。
-- `--json` 提供各来源状态及结果数。检索完成但零命中返回 0，检索未完成且没有拿到论文返回 1。
-- `history` 和 `library` 支持 `--filter`、`--sort` 和 `--direction`。`--clear` 清空整个列表。删除默认确认，脚本可用 `--yes` 跳过当次确认。
-- 用 `library --backup backup.json` 和 `library --restore backup.json` 与网页互通备份。网页入口在 **收藏夹 → 操作**。恢复会保留已有条目的标签和笔记，损坏的原文件会另存。
-- 批量检索可重复传入 `--keyword`，来源为 arXiv 和 PubMed 的公开接口。批量全文下载限于 arXiv PDF。用 `--no-pdf` 只保存书目，或用 `--export csv`、`ris`、`bibtex` 导出。
-- 安装后也可用 `py -3 -m spider.academic_spider` 调用同一入口。
-
-</details>
+在交互界面输入 `/help` 查看操作。命令行参数见 `scholarspider --help`。
 
 <details>
 <summary>来源、历史与排障</summary>
@@ -149,7 +128,7 @@ ScholarSpider opens in your browser. Keep PowerShell open while using the app an
 
 > **The app starts in English.** To switch to Simplified Chinese, choose **Language → 简体中文** in the top bar. The app remembers your choice.
 >
-> **Paper language is a separate filter.** The English interface defaults to **English only**, while the Simplified Chinese interface defaults to all languages. You can search in Chinese in either interface. In the English interface, choose **Chinese only** or **All languages** to see Chinese papers. On narrow screens, open **Filters** first.
+> **The web app and terminal show papers in all languages by default.** English papers come first in the English interface. Chinese and English papers come first in the Simplified Chinese interface. Other languages always appear at the bottom. Use the web result filters or terminal `--language` to show a specific language.
 
 | Task | Where to do it |
 | --- | --- |
@@ -193,35 +172,14 @@ searches with zero matches separately when they occur.
 
 ### Use the terminal
 
-If you haven't downloaded the project, choose **Code → Download ZIP** in the GitHub repository and extract the source. Install Python 3.11 or later and open PowerShell in the extracted project folder. The terminal shares sources, saved papers, and search history with the web app. [Download Python](https://www.python.org/downloads/)
+Open PowerShell in the project folder and install with Python 3.11 or later. Type a topic, paper title, or DOI to search. The terminal and web app share saved papers and search history.
 
 ```powershell
-$env:PYTHONIOENCODING = 'utf-8'
 py -3 -m pip install .
-scholarspider search "Attention Is All You Need"
+scholarspider
 ```
 
-Terminal messages default to English, and text results show English papers by default. In PowerShell, set `$env:SCHOLARSPIDER_LANG = 'zh-CN'` for Simplified Chinese messages and text results in all languages. `--json` returns all languages by default. Use `--language zh`, `--language en`, or `--language all` to control paper language in either output format.
-
-| Task | Command |
-| --- | --- |
-| Search the Medicine preset and export citations | `scholarspider search "blood pressure" --subject medicine --ris papers.ris` |
-| Repeat the first search in history | `scholarspider history --rerun 1` |
-| Group and tag two saved papers | `scholarspider library --organize 1 2 --group "To read" --add-tag methods` |
-| Delete two saved papers | `scholarspider library --delete 1 2` |
-
-<details>
-<summary>Filters, batch searches, and backups</summary>
-
-- Use `--sites venue:nejm,venue:jama` for specific journals, `--sites pubmed,crossref` to combine sources, or `--sites venue:dac,venue:iccad` to search those conferences for **OpenROAD**. **All subjects** selects every available source in the app.
-- Filter with `--filter`, `--venue`, `--type`, `--language`, or `--pdf`. Limit publication years with `--year-from 2020 --year-to 2025`. The supported year range starts at 1900 and ends at the local year at startup. `--sort jif --direction asc` sorts by impact factor with missing values last. Use `--limit 5` to cap displayed results and `--save 1` to save the first paper.
-- `--json` includes per-source status and counts. A completed search with zero matches exits with code 0. An incomplete search that returned no papers exits with code 1.
-- `history` and `library` support `--filter`, `--sort`, and `--direction`. `--clear` empties the entire list. Deletions ask for confirmation. Scripts can skip that prompt for one command with `--yes`.
-- Use `library --backup backup.json` and `library --restore backup.json` to exchange backups with the web app's **Library → Actions** menu. Restoring keeps existing notes and tags and saves a copy of a damaged original.
-- Repeat `--keyword` for batch searches through the public arXiv and PubMed APIs. Batch full-text downloads use arXiv PDFs. Use `--no-pdf` for metadata only or export with `--export csv`, `ris`, or `bibtex`.
-- `py -3 -m spider.academic_spider` also invokes the installed command.
-
-</details>
+Type `/help` in the session. Run `scholarspider --help` for command-line options.
 
 <details>
 <summary>Sources, history, and troubleshooting</summary>

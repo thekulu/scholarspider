@@ -27,6 +27,7 @@ dependencies = [
     "numpy>=1.26",
     "opencv-python-headless>=4.10",
     "pypdf>=4.0",
+    "prompt-toolkit>=3.0.48,<4",
 ]
 
 [project.optional-dependencies]

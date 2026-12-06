@@ -170,6 +170,10 @@
       </details>
       </div>
     </div>
+    <div class="notice-bar" id="service-disconnected" hidden>
+      <span id="service-disconnected-text" role="status">本地服务已断开</span>
+      <button type="button" class="btn subtle small" id="service-reconnect">重新连接</button>
+    </div>
     <div class="notice-bar" id="notice-bar" role="status" hidden></div>
     <details class="log-panel">
       <summary>运行日志</summary>
@@ -280,19 +284,19 @@
           <section class="help-example-group" aria-labelledby="examples-computing">
             <h6 id="examples-computing">计算机</h6>
             <dl class="help-example-list">
-              <div class="help-example-subject" data-example-subject="cs">
-                <dt>计算机</dt>
-                <dd class="help-example-options">
-                  <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>distributed consensus in fault-tolerant systems</button>
-                  <button type="button" class="btn subtle" data-help-example lang="zh-CN" data-original-text>分布式系统一致性</button>
-                </dd>
-              </div>
               <div class="help-example-subject" data-example-subject="ai">
                 <dt>人工智能</dt>
                 <dd class="help-example-options">
                   <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>large language model</button>
                   <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>Attention Is All You Need</button>
                   <button type="button" class="btn subtle" data-help-example lang="zh-CN" data-original-text>大语言模型幻觉</button>
+                </dd>
+              </div>
+              <div class="help-example-subject" data-example-subject="cs">
+                <dt>计算机</dt>
+                <dd class="help-example-options">
+                  <button type="button" class="btn subtle" data-help-example lang="en" data-original-text>distributed consensus in fault-tolerant systems</button>
+                  <button type="button" class="btn subtle" data-help-example lang="zh-CN" data-original-text>分布式系统一致性</button>
                 </dd>
               </div>
               <div class="help-example-subject" data-example-subject="math">
@@ -459,9 +463,9 @@
       </section>
       <section class="help-page" aria-labelledby="help-topic-3" hidden>
         <h4 id="help-topic-3" tabindex="-1">筛选结果与获取全文</h4>
-        <p>期刊影响因子（JIF）是期刊的年度引用指标。点击结果中的 JIF 可查看出版方数据。</p>
+        <p>期刊影响因子（JIF）是期刊的年度引用指标。同一语言优先级内，缺少 JIF 的论文排在末尾。点击结果中的 JIF 可查看出版方数据。</p>
         <p>各来源陆续返回，重复记录会合并。可按综合相关度、发表时间、被引次数、期刊影响因子或标题排序。点击排序下拉框旁的箭头可切换升序和降序。</p>
-        <p>英文界面默认显示英文文献，中文界面默认显示全部语言。要查看其他语言的论文，在结果筛选区选择「全部语言」。窄屏下先点「结果筛选」展开。</p>
+        <p>默认显示全部语言。英文界面优先显示英文论文，简体中文界面优先显示中文和英文论文。其他语言排在末尾。可在结果筛选区指定论文语言。</p>
         <p>用筛选框匹配标题、作者、期刊或摘要。期刊 / 会议菜单只列出本次检索命中的刊会，优先展示当前学科推荐。设定起止年份会重新查询支持年份限制的来源。清空条件可点「重置筛选」。</p>
         <p>刊会和论文类型只筛选本次结果。若想专门检索某个刊会，在搜索框下方的「检索来源」中勾选它，再发起检索。来源未提供的引用数据会标明。</p>
         <p>点论文标题打开详情，查看摘要和全文渠道。点「PDF」打开开放全文，再用浏览器的 PDF 阅读器保存。点「原文」可访问来源页。勾选「仅看有 PDF」可筛出有 PDF 链接的论文。</p>

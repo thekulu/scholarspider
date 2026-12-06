@@ -64,6 +64,8 @@ export function setRunning(running, job) {
 
 export function updateConnectionLabel() {
   setText($("conn-text"), t($("conn-pill")?.dataset.state === "live" ? "已连接" : "连接中"));
+  setText($("service-disconnected-text"), t("本地服务已断开"));
+  setText($("service-reconnect"), t("重新连接"));
 }
 
 function setConnection(name) {
@@ -75,12 +77,26 @@ function setConnection(name) {
 /* ── SSE ────────────────────────────────────────────────────────────── */
 
 let retries = 0;
+let reconnectTimer;
 let jobLines = 0;
 const serviceLines = new Map();
 let pageId = "";
 let pageActive = true;
 
+export function serviceDisconnected() {
+  state.connected = false;
+  state.serviceUnavailable = true;
+  setConnection("connecting");
+  setHidden($("service-disconnected"), false);
+  updateSearchButton();
+  if (!reconnectTimer) {
+    const delay = Math.min(1000 * 2 ** retries++, 5000);
+    reconnectTimer = setTimeout(connect, delay);
+  }
+}
+
 export function openPageConnection() {
+  $("service-reconnect").addEventListener("click", connect);
   const desktopPage = window.scholarSpiderWindowId;
   pageId = desktopPage || crypto.randomUUID();
   window.addEventListener("pagehide", () => {
@@ -111,6 +127,8 @@ export function renderServiceLog(lines = []) {
 }
 
 export function disconnect() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
   if (state.source) state.source.close();
   state.source = null;
 }
@@ -128,7 +146,10 @@ export function connect() {
   source.onopen = () => {
     retries = 0;
     state.connected = true;
+    state.serviceUnavailable = false;
     setConnection("live");
+    setHidden($("service-disconnected"), true);
+    updateSearchButton();
   };
   source.onmessage = (event) => {
     try {
@@ -141,13 +162,7 @@ export function connect() {
     if (state.source !== source) return;
     source.close();
     state.source = null;
-    state.connected = false;
-    setConnection("connecting");
-    const delay = Math.min(1000 * 2 ** retries, 5000);
-    retries += 1;
-    setTimeout(() => {
-      if (!state.source) connect();
-    }, delay);
+    serviceDisconnected();
   };
 }
 

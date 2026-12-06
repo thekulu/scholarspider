@@ -122,7 +122,7 @@ DEFAULT_PORT = 8765
 PORT_SCAN = 20
 # Protocol 10 shares the final result merge with the CLI. The launcher must replace
 # older services before serving the current frontend.
-WEB_PROTOCOL_VERSION = 13
+WEB_PROTOCOL_VERSION = 14
 BROWSER_SEARCH_SITES = {"cnki", "wanfang", "cqvip"}
 PAGE_OPEN_TIMEOUT = 45
 PAGE_RECONNECT_TIMEOUT = 30
@@ -149,13 +149,41 @@ class _Server(ThreadingHTTPServer):
         super().__init__(*args, **kwargs)
         self.page_open_deadline = float("inf")
         self.pages: dict[str, tuple[queue.Queue | None, float]] = {}
+        self.native_windows: dict[str, int] = {}
+
+    def reserve_native_window(self, page, pid):
+        if os.name != "nt" or not page or type(pid) is not int or not 0 < pid <= 0xffffffff:
+            return False
+        import _winapi
+
+        try:
+            handle = _winapi.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        except OSError:
+            return False
+        self.release_native_window(page)
+        self.native_windows[page] = handle
+        return True
+
+    def release_native_window(self, page):
+        handle = self.native_windows.pop(page, None)
+        if handle is not None:
+            import _winapi
+
+            _winapi.CloseHandle(handle)
 
     def _active_pages(self, now):
         """Keep the service available while a page is opening or reconnecting."""
+        if self.native_windows:
+            import _winapi
+
+            for page, handle in list(self.native_windows.items()):
+                if _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_OBJECT_0:
+                    self.release_native_window(page)
+                    self.pages.pop(page, None)
         for page, (_, deadline) in list(self.pages.items()):
             if now >= deadline:
                 del self.pages[page]
-        return bool(self.pages) or now < self.page_open_deadline
+        return bool(self.native_windows or self.pages) or now < self.page_open_deadline
 
     def _watch_pages(self):
         while True:
@@ -2194,11 +2222,14 @@ class Handler(BaseHTTPRequestHandler):
             if route.path == "/api/shutdown":
                 return self._shutdown()
             if route.path == "/api/launcher/open":
-                page = str(self._body().get("page") or "")
+                body = self._body()
+                page = str(body.get("page") or "")
                 if page and not re.fullmatch(r"[0-9a-f-]{36}", page):
                     return self._error(400, "页面编号无效")
                 with _LOCK:
                     ready = self.server.close_with_page and not self.server.closing
+                    if ready and body.get("pid") is not None:
+                        ready = self.server.reserve_native_window(page, body["pid"])
                     if ready:
                         deadline = time.monotonic() + PAGE_OPEN_TIMEOUT
                         if page:
@@ -2210,6 +2241,7 @@ class Handler(BaseHTTPRequestHandler):
             if route.path == "/api/page/close":
                 page = str(self._body().get("page") or "")
                 with _LOCK:
+                    self.server.release_native_window(page)
                     if page in self.server.pages:
                         channel, _ = self.server.pages[page]
                         self.server.pages[page] = (channel, time.monotonic() + PAGE_CLOSE_DELAY)

@@ -120,8 +120,9 @@ def check_examples(driver, language):
         .filter(button => !["default", "all"].includes(button.dataset.preset));
       const examples = [...document.querySelectorAll("[data-example-subject]")];
       const visible = button => getComputedStyle(button).display !== "none";
-      return examples.length === subjects.length && subjects.every((subject, index) => {
-        const examplesForSubject = examples[index];
+      return examples.length === subjects.length && subjects.every(subject => {
+        const examplesForSubject = examples.find(example => example.dataset.exampleSubject === subject.dataset.preset);
+        if (!examplesForSubject) return false;
         const buttons = [...examplesForSubject.querySelectorAll("[data-help-example]")];
         const chineseButtons = buttons.filter(button => button.lang === "zh-CN");
         return examplesForSubject.dataset.exampleSubject === subject.dataset.preset
@@ -163,8 +164,8 @@ def run(driver, port: int) -> None:
         years = [option.get_property("value") for option in Select(driver.find_element(By.ID, control)).options]
         check(f"{control} 从本机年份列到 1900", years == ["", *map(str, range(date.today().year, 1899, -1))])
     check("首次打开使用英文", driver.find_element(By.TAG_NAME, "html").get_attribute("lang") == "en")
-    check("英文界面默认显示英文论文",
-          driver.find_element(By.ID, "result-language").get_attribute("value") == "en")
+    check("英文界面默认显示全部语言",
+          driver.find_element(By.ID, "result-language").get_attribute("value") == "")
     check("学科按钮显示默认选择", driver.find_element(By.ID, "active-preset").text == "Default")
     chinese_journals = "#pack-venues input[data-source='venue:jig'], #pack-venues input[data-source='venue:ssi']"
     check("英文界面隐藏两本中文期刊", not driver.find_elements(By.CSS_SELECTOR, chinese_journals))
@@ -701,6 +702,12 @@ def check_search_workflow(driver, port, release_page):
     check("论文详情中的 LaTeX 渲染为 MathML", bool(find("#paper-detail-body math")))
     find("#paper-detail-close").click()
     search("就业研究", ["crossref"])
+    wait.until(lambda _: find(".result-paper-title").text == "就业研究")
+    driver.execute_script("""
+      const language = document.querySelector("#result-language");
+      language.value = "en";
+      language.dispatchEvent(new Event("change"));
+    """)
     wait.until(lambda _: find("#result-empty-action").text == "Show all languages")
     find("#jump-results").click()
     check("窄屏查看结果跳转并聚焦结果标题", driver.switch_to.active_element == find("#current-query"))

@@ -12,8 +12,9 @@ import { logText } from "./log.js";
 import { searchRunning, state } from "./store.js";
 import { saveSearchView } from "./search-session.js";
 import {
-  compareSortValues, defaultSortDirection, deferResultUpdate, flushResultUpdates, holdResultUpdates,
+  compareSortValues, compareTitles, defaultSortDirection, deferResultUpdate, flushResultUpdates, holdResultUpdates,
   confirmDeletion, showSortDirection, toast, wireSortControl,
+  titleSortKey,
 } from "./ui.js";
 import {
   isSaved, removeCollectionEntries, rowKey, saveEntry,
@@ -29,9 +30,10 @@ const journalImpacts = new Map(Object.entries(venueMetrics.journalImpact)
   .map(([id, metric]) => [venueKey(venueCatalog.venues[id].title), { ...metric, journal: venueCatalog.venues[id].title }]));
 
 export function journalImpact(row) {
-  if (["preprint", "working-paper", "proceedings-article"].includes(publicationType(row.type))) return null;
+  if (!["journal-article", "review", "editorial", "letter", "unknown"].includes(publicationType(row.type))) return null;
   const name = row.venue || venueCatalog.venues[row.site]?.title;
-  return journalImpacts.get(venueKey(name)) ?? null;
+  const canonical = venueCatalog.venues[venueIdByName.get(venueKey(name))]?.title ?? name;
+  return journalImpacts.get(venueKey(canonical)) ?? null;
 }
 
 function impactLabel(impact) {
@@ -73,14 +75,17 @@ export function renderMath(node) {
 
 export function paperMetadata(row) {
   const citation = row.citation_count == null ? t("被引数据：来源未提供") : t("{0} 次被引", Number(row.citation_count).toLocaleString(locale()));
-  const fields = [row.venue, yearOf(row.date), row.type && typeLabel(row.type), citation].filter(Boolean);
+  const type = row.type && typeLabel(row.type);
+  const venue = row.venue || venueCatalog.venues[row.site]?.title;
+  const publication = [type, venue].filter(Boolean).join(locale() === "en" ? ": " : "：");
+  const fields = [yearOf(row.date), publication, citation].filter(Boolean);
   const impact = journalImpact(row);
   const metric = impact && el("a", { class: "paper-jif", href: impact.url, target: "_blank",
     rel: "noopener noreferrer", text: impactLabel(impact),
     "aria-label": t("{0} 的期刊影响因子：{1}", impact.journal, impactLabel(impact)) });
   return el("div", { class: "paper-metadata" },
     el("p", { class: "result-authors", text: authorList(row) || t("未标注") }),
-    el("p", { class: "result-meta" }, fields.map(text => el("span", { text })), metric),
+    el("p", { class: "result-meta" }, fields.map(text => el("span", { text })), metric && el("span", {}, metric)),
     el("p", { class: "result-origin" }, el("span", { text: `${t("来源")} · ${siteLabel(row.site || "") || t("未标注")}` }), el("span", { text: t("获取方式：{0}", accessLabel(row)) })));
 }
 
@@ -291,7 +296,7 @@ export function visibleRows({ language = $("result-language").value } = {}) {
     filteredSource = source;
     filteredViews.clear();
   }
-  const key = JSON.stringify([language, term, onlyPdf, venue, type, from, to, resultSort, direction]);
+  const key = JSON.stringify([locale(), language, term, onlyPdf, venue, type, from, to, resultSort, direction]);
   if (filteredViews.has(key)) return filteredViews.get(key);
   const rows = source.filter((row) => {
     if (language && rowLanguage(row) !== language) return false;
@@ -308,15 +313,20 @@ export function visibleRows({ language = $("result-language").value } = {}) {
     }
     return rowSearchText.get(row).includes(term);
   });
+  const titles = resultSort === "title" ? new Map(rows.map(row => [row, titleSortKey(row.title)])) : null;
   const byTitle = (a, b) => String(a.title || "").localeCompare(String(b.title || ""));
   const valueFor = {
     date: row => row.date,
     cited: row => row.citation_count == null ? null : Number(row.citation_count),
     jif: row => journalImpact(row)?.value,
-    title: row => row.title,
   };
   const value = valueFor[resultSort];
-  if (value) {
+  if (titles) {
+    rows.sort((a, b) => compareTitles(titles.get(a), titles.get(b), direction));
+  } else if (resultSort === "jif") {
+    const impacts = new Map(rows.map(row => [row, value(row)]));
+    rows.sort((a, b) => compareSortValues(impacts.get(a), impacts.get(b), direction));
+  } else if (value) {
     rows.sort((a, b) => compareSortValues(value(a), value(b), direction) || byTitle(a, b));
   } else {
     const relevance = (a, b) => {
@@ -327,7 +337,7 @@ export function visibleRows({ language = $("result-language").value } = {}) {
     rows.sort((a, b) => (direction === "asc" ? relevance(b, a) : relevance(a, b)) || byTitle(a, b));
   }
   if (filteredViews.size >= 4) filteredViews.delete(filteredViews.keys().next().value);
-  const view = { rows };
+  const view = { rows: papersByLanguage(rows) };
   filteredViews.set(key, view);
   return view;
 }
@@ -545,18 +555,45 @@ function doiUrl(doi) {
   return `https://doi.org/${identifier}`;
 }
 
+const inferredLanguages = new WeakMap();
+
 function rowLanguage(row) {
+  if (!row) return "";
+  if (!inferredLanguages.has(row)) inferredLanguages.set(row, inferLanguage(row));
+  return inferredLanguages.get(row);
+}
+
+function inferLanguage(row) {
   const reported = String(row.language || "").trim().toLowerCase().split(/[-_]/)[0];
   if (reported === "eng") return "en";
   if (["zho", "chi", "cmn", "yue"].includes(reported)) return "zh";
-  if (reported && !["und", "mul", "unknown"].includes(reported)) return reported;
-  const title = String(row.title || "");
-  if (/[\u3400-\u9fff]/.test(title)) return "zh";
-  if (/[A-Za-z]/.test(title)) return "en";
-  const text = `${row.abstract || ""} ${row.authors || ""}`;
-  if (/[\u3400-\u9fff]/.test(text)) return "zh";
-  if (/[A-Za-z]/.test(text)) return "en";
-  return "en";
+  if (reported && !["und", "mul", "zxx", "unknown"].includes(reported)) return reported;
+  // With no reported language, use the title's script, then the abstract's.
+  for (const text of [row.title, row.abstract]) {
+    const letters = String(text || "").normalize("NFKC").match(/\p{L}/gu) || [];
+    if (!letters.length) continue;
+    let han = 0;
+    let latin = 0;
+    for (const letter of letters) {
+      if (/[\u3040-\u30ff\u31f0-\u31ff\u1100-\u11ff\u3130-\u318f\uac00-\ud7ff]/u.test(letter)) return "";
+      if (/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{2ffff}\u{30000}-\u{323af}]/u.test(letter)) han++;
+      else if (/\p{Script=Latin}/u.test(letter)) latin++;
+    }
+    if (letters.length - han - latin > Math.max(han, latin)) return "";
+    return han ? "zh" : latin ? "en" : "";
+  }
+  return "";
+}
+
+export function papersByLanguage(items, paper = row => row) {
+  const chinese = locale() === "zh-CN";
+  const preferred = [];
+  const other = [];
+  for (const item of items) {
+    const language = rowLanguage(paper(item));
+    (language === "en" || (chinese && language === "zh") ? preferred : other).push(item);
+  }
+  return preferred.concat(other);
 }
 
 const VENUE_SITE_LABELS = {
@@ -632,11 +669,7 @@ export function fillYearOptions() {
   }
 }
 
-export function defaultResultLanguage() {
-  return locale() === "en" ? "en" : "";
-}
-
-function clearFilters(language = defaultResultLanguage()) {
+function clearFilters(language = "") {
   for (const id of ["quick-filter", "result-year-from", "result-year-to", "result-venue", "result-type"]) {
     $(id).value = "";
   }
@@ -677,7 +710,7 @@ export function openPaperDetail(row) {
     if (!url || seen.has(url)) continue;
     seen.add(url);
     list.append(el("a", {
-      class: `btn subtle small${label === "PDF" ? " action-pdf" : ""}`, href: url, target: "_blank", rel: "noopener",
+      class: `btn subtle small paper-link-button${label === "PDF" ? " action-pdf" : ""}`, href: url, target: "_blank", rel: "noopener",
       text: label,
     }));
   }
@@ -755,7 +788,7 @@ function rowsGroup(rows) {
     const pdf = paperUrl(row.pdf_url);
     const original = paperUrl(row.url) || (row.doi ? paperUrl(doiUrl(row.doi)) : "");
     if (pdf || original) actions.append(el("a", {
-      class: `btn subtle small ${pdf ? "action-pdf" : "action-original"}`,
+      class: `btn subtle small paper-link-button ${pdf ? "action-pdf" : "action-original"}`,
       href: pdf || original,
       target: "_blank",
       rel: "noopener",

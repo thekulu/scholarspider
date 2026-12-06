@@ -1779,7 +1779,7 @@ class HttpRouteTests(unittest.TestCase):
             self.assertEqual(spider.main(["search", "topic", "--subject", "medicine"]), 0)
             fetch.assert_called_once_with("topic", expected)
             self.assertIn("English paper", output.getvalue())
-            self.assertNotIn("中文论文", output.getvalue())
+            self.assertLess(output.getvalue().index("English paper"), output.getvalue().index("中文论文"))
 
     def test_terminal_replays_web_history_with_saved_sources_and_years(self):
         from web import search_cli

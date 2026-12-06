@@ -60,7 +60,7 @@ ENGLISH = {
     "显示 %s / %s 篇论文": "Showing %s of %s papers",
     "没有符合当前筛选的论文": "No papers match these filters",
     "按文字筛选结果": "Filter results by text",
-    "筛选论文语言，英文界面默认显示英文论文": "Filter by language (English by default in the English terminal; JSON defaults to all)",
+    "筛选论文语言（默认显示全部语言）": "Filter by paper language (default: all languages)",
     "使用学科包的检索来源": "Search the sources in this subject pack",
     "按文字筛选列表": "Filter the list by text",
     "列表排序字段": "Sort the list by this field",
@@ -72,7 +72,10 @@ ENGLISH = {
     "按刊会全名筛选结果": "Filter by full journal or conference name",
     "按文献类型筛选，例如 journal-article": "Filter by publication type, such as journal-article",
     "只显示有开放 PDF 的论文": "Show only papers with an open PDF",
-    "结果排序字段": "Sort results by this field",
+    "结果排序字段（同一语言优先级内，JIF 缺失项排在末尾，标题按字母和数字自然排序）": (
+        "Sort results by this field. Missing JIF values stay last within each language group. "
+        "Titles use natural alphabetical and numeric order."
+    ),
     "升序或降序": "Sort ascending or descending",
     "将全部筛选结果导出为 RIS": "Export all filtered results to RIS",
     "导出收藏为 RIS": "Export saved papers to RIS",

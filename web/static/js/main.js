@@ -9,21 +9,21 @@ import { bindPageLanguage, locale, setLanguage, t } from "./i18n.js";
 
 import { $, $$, clear, el } from "./dom.js";
 import { html, render } from "./html.js";
-import { api, post } from "./api.js";
+import { ApiError, api, post } from "./api.js";
 import { applyTheme, canStartSearch, preferredTheme, state } from "./store.js";
 import { readSearchView } from "./search-session.js";
 import {
-  compareSortValues, confirmDeletion, isDialogOpen, showSortDirection, toast,
+  compareSortValues, compareTitles, confirmDeletion, isDialogOpen, showSortDirection, titleSortKey, toast,
   wireDeleteConfirmation, wireRecentSearches, wireSortControl,
 } from "./ui.js";
 import { wireLog, clearLog, logError, renderSearchLog, writeLog } from "./log.js";
 import {
   resumeRunningJob, openPageConnection, updateQueryButton, updateSearchButton, updateConnectionLabel,
-  renderServiceLog,
+  renderServiceLog, serviceDisconnected,
 } from "./job.js";
 import {
   wireResults, resetResults, refreshSearchResults, openPaperDetail, renderResults,
-  defaultResultLanguage, searchYears, flushSearchResults, downloadText, exportRis, focusResultFilter,
+  papersByLanguage, searchYears, flushSearchResults, downloadText, exportRis, focusResultFilter,
   renderSearchOutcome, restoreResultView,
   setSearchProgress, siteLabel, setVenuePack, journalImpact, paperMetadata, renderMath,
 } from "./results.js";
@@ -246,6 +246,8 @@ async function runApiSourcesLive(search, retrySource) {
   else setStatus("正在检索 {0} 个来源…", sources.length);
 
   let done = 0;
+  let disconnected = false;
+  const history = retrySource ? null : recordSearch(search);
   let rendering;
   let renderError;
   function queueResults() {
@@ -300,6 +302,12 @@ async function runApiSourcesLive(search, retrySource) {
         search.sourceStatus[source] ??= "complete";
       } catch (error) {
         if (activeSearchController !== controller || error?.name === "AbortError" || error?.aborted) return;
+        if (error instanceof ApiError && error.status === 0) {
+          disconnected = true;
+          serviceDisconnected();
+          controller.abort();
+          return;
+        }
         const timedOut = error?.name === "TimeoutError";
         if (timedOut) void cancelSource(searchId);
         const timeoutMessage = "来源响应超时，请稍后再试";
@@ -341,6 +349,10 @@ async function runApiSourcesLive(search, retrySource) {
     if (!rendering) queueResults();
     await rendering?.catch(() => {});
     if (activeSearchController !== controller) return;
+    if (disconnected) {
+      setStatus("");
+      return;
+    }
     if (renderError) {
       addNotice(formatFailure("ScholarSpider", renderError.message), "warn");
       writeLog("WARNING [ScholarSpider] {0}", logError(renderError));
@@ -362,6 +374,7 @@ async function runApiSourcesLive(search, retrySource) {
       state.apiSearchRunning = false;
       updateSearchButton();
       renderNotices();
+      if (history) void history.then(saved => showSearchHistoryOutcome(search, saved));
     }
   }
 }
@@ -395,17 +408,21 @@ function refineSearchYears() {
     }
     state.searchMeta = search;
     clearNotices();
-    saveSearchHistory(search);
     if (search.sources.length) void runApiSourcesLive(search);
-    else renderResults();
+    else {
+      saveSearchHistory(search);
+      renderResults();
+    }
   }, 180);
 }
 
 function saveSearchHistory(search) {
-  void recordSearch(search).then((saved) => {
-    if (!saved && state.searchMeta === search) addNotice(t("无法保存这条历史记录"), "warn");
-    else if (saved && $("search-history").open) renderHistory();
-  });
+  void recordSearch(search).then(saved => showSearchHistoryOutcome(search, saved));
+}
+
+function showSearchHistoryOutcome(search, saved) {
+  if (!saved && state.searchMeta === search && !state.serviceUnavailable) addNotice(t("无法保存这条历史记录"), "warn");
+  else if (saved && $("search-history").open) renderHistory();
 }
 
 function submitQuick(saved) {
@@ -440,7 +457,6 @@ function submitQuick(saved) {
   clearLog();
   clearNotices();
   if (retiredSources) addNotice(t("历史中的部分来源已停用，已改用可用的公开学术接口"), "info");
-  saveSearchHistory(search);
   setSearchProgress("");
   if ($("current-query")) $("current-query").textContent = topic;
   const skipped = selectedSources.filter((name) => !sources.includes(name));
@@ -711,15 +727,18 @@ function renderLibrary() {
     date: entry => entry.row?.date,
     cited: entry => entry.row?.citation_count == null ? null : Number(entry.row.citation_count),
     jif: entry => journalImpact(entry.row || {})?.value,
-    title: entry => entry.row?.title,
   }[order];
-  items.sort((a, b) => compareSortValues(value(a), value(b), direction));
+  if (order === "title") {
+    items.sort((a, b) => compareTitles(titleSortKey(a.row?.title), titleSortKey(b.row?.title), direction));
+  } else {
+    items.sort((a, b) => compareSortValues(value(a), value(b), direction));
+  }
   $("library-export").disabled = !all.length;
   if (!items.length) {
     body.append(el("p", { class: "library-empty", text: t(all.length ? "没有匹配的收藏" : "尚无收藏。点论文旁的「收藏」即可添加。") }));
     return;
   }
-  for (const entry of items) {
+  for (const entry of papersByLanguage(items, entry => entry.row)) {
     const row = entry.row || {};
     const item = el("div", { class: "library-item" });
     const title = el("strong", { text: row.title || entry.key });
@@ -861,7 +880,9 @@ function renderHistory() {
   const order = $("history-sort").value;
   const direction = $("history-sort-direction").dataset.direction;
   const field = order === "title" ? "query" : "savedAt";
-  entries.sort((a, b) => compareSortValues(a[field], b[field], direction));
+  entries.sort(order === "title"
+    ? (a, b) => compareTitles(titleSortKey(a.query), titleSortKey(b.query), direction)
+    : (a, b) => compareSortValues(a[field], b[field], direction));
   if (!entries.length) {
     body.append(el("p", { text: t(all.length ? "没有匹配的历史记录" : "还没有检索记录。") }));
     return;
@@ -1062,15 +1083,11 @@ function wireDisplaySettings() {
     document.documentElement.dataset.textSize = size;
   };
   applyLanguage(read(languageKey));
-  const resultLanguage = $("result-language");
-  resultLanguage.value = defaultResultLanguage();
   applySize(read(sizeKey));
   language.addEventListener("click", (event) => {
     const option = event.target.closest("button[value]");
     if (!option) return;
-    const followsDefault = resultLanguage.value === defaultResultLanguage();
     applyLanguage(option.value);
-    if (followsDefault) resultLanguage.value = defaultResultLanguage();
     save(languageKey, locale());
     applyTheme(state.theme);
     updateConnectionLabel();
@@ -1085,6 +1102,7 @@ function wireDisplaySettings() {
       if (first) first.textContent = t(label);
     }
     renderResults();
+    if ($("library").open) renderLibrary();
     renderSearchLog();
     renderServiceLog();
     hideSuggestions();

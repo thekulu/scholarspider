@@ -7,8 +7,9 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from datetime import datetime, timezone
-from functools import cache
+from functools import cache, cmp_to_key
 from pathlib import Path
 
 from spider.search.results import (
@@ -32,6 +33,8 @@ from .localization import Message, configure_console_logging, console_text
 from .source_catalog import API_PRESETS, PACK_VENUES, VENUES
 
 SORT_FIELDS = ("relevance", "date", "cited", "jif", "title")
+_EAST_ASIAN_OTHER = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u1100-\u11ff\u3130-\u318f\uac00-\ud7ff]")
+_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002ffff\U00030000-\U000323af]")
 _TYPE_ALIASES = {
     "article": "journal-article", "journal article": "journal-article",
     "conference article": "proceedings-article", "conference-paper": "proceedings-article",
@@ -47,17 +50,34 @@ def _type(value) -> str:
 
 def _language(row: dict) -> str:
     reported = re.split("[-_]", str(row.get("language") or "").strip().lower(), maxsplit=1)[0]
+    if reported == "eng":
+        return "en"
     if reported in {"zho", "chi", "cmn", "yue"}:
         return "zh"
-    if reported and reported not in {"eng", "und", "mul", "unknown"}:
+    if reported and reported not in {"und", "mul", "zxx", "unknown"}:
         return reported
-    if reported != "eng":
-        for text in (str(row.get("title") or ""), f"{row.get('abstract')} {row.get('authors')}"):
-            if re.search(r"[\u3400-\u9fff]", text):
-                return "zh"
-            if re.search(r"[A-Za-z]", text):
-                break
-    return "en"
+    # With no reported language, use the title's script, then the abstract's.
+    for text in (row.get("title"), row.get("abstract")):
+        letters = [char for char in unicodedata.normalize("NFKC", str(text or ""))
+                   if char.isalpha()]
+        if not letters:
+            continue
+        if _EAST_ASIAN_OTHER.search("".join(letters)):
+            return ""
+        han = sum(bool(_HAN.fullmatch(char)) for char in letters)
+        latin = sum("LATIN" in unicodedata.name(char, "") for char in letters)
+        if len(letters) - han - latin > max(han, latin):
+            return ""
+        return "zh" if han else "en" if latin else ""
+    return ""
+
+
+def _papers_by_language(items: list[dict], paper=lambda row: row) -> list[dict]:
+    preferred_languages = {"en", "zh"} if os.environ.get("SCHOLARSPIDER_LANG") in {"zh", "zh-CN"} else {"en"}
+    preferred, other = [], []
+    for item in items:
+        (preferred if _language(paper(item)) in preferred_languages else other).append(item)
+    return preferred + other
 
 
 def _venue_key(value) -> str:
@@ -73,11 +93,12 @@ def _venue_metrics() -> dict:
 @cache
 def _journal_impacts() -> dict:
     metrics = _venue_metrics()["journalImpact"]
-    return {_venue_key(VENUES[key]["title"]): metric for key, metric in metrics.items()}
+    return {_venue_key(VENUES[key][field]): metric for key, metric in metrics.items()
+            for field in ("title", "label")}
 
 
 def _journal_impact(row: dict) -> dict:
-    if _type(row.get("type")) in {"preprint", "working-paper", "proceedings-article"}:
+    if _type(row.get("type")) not in {"journal-article", "review", "editorial", "letter", "unknown"}:
         return {}
     name = row.get("venue") or VENUES.get(row.get("site"), {}).get("title")
     return _journal_impacts().get(_venue_key(name), {})
@@ -121,8 +142,53 @@ def _sort_items(items: list[dict], value_for, descending: bool) -> list[dict]:
     return [item for _, item in known] + missing
 
 
-def _sort_results(rows: list[dict], field: str, direction: str | None) -> list[dict]:
+def _sort_titles(items: list[dict], title_for, descending: bool) -> list[dict]:
+    known, missing = [], []
+    for item in items:
+        text = unicodedata.normalize("NFKD", str(title_for(item) or ""))
+        parts = []
+        for char in text:
+            category = unicodedata.category(char)[0]
+            if category == "M":
+                continue
+            parts.append(" " if category in "PS" else char)
+        title = " ".join("".join(parts).split())
+        if title:
+            known.append((title, item))
+        else:
+            missing.append(item)
+
+    if os.name == "nt":
+        import ctypes
+
+        language = "zh-CN" if os.environ.get("SCHOLARSPIDER_LANG") in {"zh", "zh-CN"} else "en-US"
+        compare = ctypes.WinDLL("kernel32", use_last_error=True).CompareStringEx
+        compare.argtypes = (ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_int,
+                            ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ssize_t)
+
+        def compare_titles(a, b):
+            # NORM_IGNORECASE | SORT_DIGITSASNUMBERS
+            order = compare(language, 0x09, a, -1, b, -1, None, None, 0)
+            if not order:
+                raise ctypes.WinError(ctypes.get_last_error())
+            return order - 2
+
+        key = cmp_to_key(compare_titles)
+    else:
+        def key(title):
+            return tuple(int(part) if index % 2 else part
+                         for index, part in enumerate(re.split(r"(\d+)", title.casefold())))
+
+    known.sort(key=lambda pair: key(pair[0]), reverse=descending)
+    return [item for _, item in known] + missing
+
+
+def _sort_papers(rows: list[dict], field: str, direction: str | None) -> list[dict]:
     descending = direction == "desc" if direction else field != "title"
+    if field == "title":
+        return _sort_titles(rows, lambda row: row.get("title"), descending)
+    if field == "jif":
+        return _sort_items(rows, lambda row: _journal_impact(row).get("value"), descending)
 
     def title_key(row):
         title = str(row.get("title") or "")
@@ -134,18 +200,13 @@ def _sort_results(rows: list[dict], field: str, direction: str | None) -> list[d
     value_for = {
         "date": lambda row: row.get("date"),
         "cited": lambda row: int(row["citation_count"]) if row.get("citation_count") is not None else None,
-        "jif": lambda row: _journal_impact(row).get("value"),
-        "title": lambda row: title_key(row) if row.get("title") else None,
     }[field]
     return _sort_items(sorted(rows, key=title_key), value_for, descending)
 
 
 def _search_view(rows: list[dict], args) -> list[dict]:
     query = getattr(args, "filter", "").strip().lower()
-    language = getattr(args, "language", None)
-    if language is None:
-        chinese_ui = os.environ.get("SCHOLARSPIDER_LANG") in {"zh", "zh-CN"}
-        language = "all" if getattr(args, "json", False) or chinese_ui else "en"
+    language = getattr(args, "language", None) or "all"
     venue = getattr(args, "venue", None)
     kind = getattr(args, "type", None)
     only_pdf = getattr(args, "pdf", False)
@@ -158,7 +219,8 @@ def _search_view(rows: list[dict], args) -> list[dict]:
             "title", "authors", "venue", "abstract"
         ) if row.get(key)).lower())
     )]
-    return _sort_results(matches, getattr(args, "sort", "relevance"), getattr(args, "direction", None))
+    ordered = _sort_papers(matches, getattr(args, "sort", "relevance"), getattr(args, "direction", None))
+    return _papers_by_language(ordered)
 
 
 def _write_ris(path: Path, rows: list[dict]) -> None:
@@ -202,8 +264,9 @@ def _collection_view(path: Path, name: str, args) -> list[dict]:
     query = args.filter.strip().lower()
     if name == "searches":
         entries = [entry for entry in _history(path) if query in entry["query"].lower()]
-        field = "query" if args.sort == "title" else "savedAt"
-        return _sort_items(entries, lambda entry: str(entry.get(field) or "").casefold(), args.direction != "asc")
+        if args.sort == "title":
+            return _sort_titles(entries, lambda entry: entry["query"], args.direction == "desc")
+        return _sort_items(entries, lambda entry: entry.get("savedAt"), args.direction != "asc")
     entries = [entry for entry in read_collections(path)[name] if (
         (args.in_group is None or entry.get("group") == args.in_group)
         and (args.tag is None or args.tag in entry.get("tags", []))
@@ -214,8 +277,11 @@ def _collection_view(path: Path, name: str, args) -> list[dict]:
     )]
     if args.sort in {"date", "cited", "jif", "title"}:
         by_row = {id(entry["row"]): entry for entry in entries}
-        return [by_row[id(row)] for row in _sort_results([entry["row"] for entry in entries], args.sort, args.direction)]
-    return _sort_items(entries, lambda entry: entry.get("savedAt"), args.direction != "asc")
+        rows = _sort_papers([entry["row"] for entry in entries], args.sort, args.direction)
+        entries = [by_row[id(row)] for row in rows]
+    else:
+        entries = _sort_items(entries, lambda entry: entry.get("savedAt"), args.direction != "asc")
+    return _papers_by_language(entries, lambda entry: entry["row"])
 
 
 def _print_history(entries: list[dict]) -> None:
@@ -236,6 +302,7 @@ def _print_library(entries: list[dict]) -> None:
         details = [entry.get("group"), ", ".join(entry.get("tags", []))]
         title = row.get("title") or entry["key"]
         print(" · ".join([f"{number}. {title}", *(value for value in details if value)]))
+        print(f"  {_paper_metadata(row)}")
         if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
             print(f"  {link}")
 
@@ -310,15 +377,15 @@ def _replay_sources(entry: dict) -> list[str]:
     return sources or list(server.TOPIC_CHINESE_SOURCES)
 
 
-def _replay(entry: dict, parser: argparse.ArgumentParser, path: Path) -> int:
+def _replay(entry: dict, parser: argparse.ArgumentParser, path: Path, *, on_results=None) -> int:
     sources = _replay_sources(entry)
     lower, upper = entry.get("years", ["", ""])
     replay = argparse.Namespace(query=entry["query"], sites=",".join(sources) if sources else None,
                                 year_from=lower, year_to=upper, limit=20, save=None)
-    return _search(replay, parser, path)
+    return _search(replay, parser, path, on_results=on_results)
 
 
-def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
+def _search(args, parser: argparse.ArgumentParser, path: Path, *, on_results=None) -> int:
     as_json = getattr(args, "json", False)
     diagnostics = sys.stderr if as_json else sys.stdout
     try:
@@ -374,17 +441,13 @@ def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
     source_errors = data["source_errors"]
     source_status = data.setdefault("source_status", {})
     source_counts = data.setdefault("source_counts", {})
-    matches = _search_view(filter_years(data["rows"], years), args)
+    candidates = filter_years(data["rows"], years)
+    matches = _search_view(candidates, args)
     rows = matches[:args.limit]
+    if on_results is not None and (rows or not (source_errors or api_error)):
+        on_results(candidates, matches, rows)
     if not as_json:
-        for index, row in enumerate(rows, 1):
-            print(f"{index}. {row['title']}")
-            details = [row.get("date"), row.get("venue"), row.get("site")]
-            if impact := _journal_impact(row):
-                details.append(f"JIF {impact['value']:.1f} ({impact['year']})")
-            print("   " + " · ".join(str(value) for value in details if value))
-            if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
-                print(f"   {link}")
+        _print_results(rows)
         print(console_text("显示 %s / %s 篇论文", len(rows), len(matches)))
     for source, detail in source_errors.items():
         english = data.get("source_errors_en", {}).get(source, detail)
@@ -427,10 +490,51 @@ def _search(args, parser: argparse.ArgumentParser, path: Path) -> int:
     return int(not data["rows"] and incomplete)
 
 
-def main(argv: list[str]) -> int:
+def _paper_metadata(row: dict) -> str:
+    value = re.search(r"\b(?:19\d{2}|[2-9]\d{3})\b", str(row.get("date") or ""))
+    publication_type = _type(row.get("type"))
+    labels = {"journal-article": "Journal article", "proceedings-article": "Conference paper"}
+    label = labels.get(publication_type, publication_type.replace("-", " ").capitalize())
+    venue = row.get("venue") or VENUES.get(row.get("site"), {}).get("title")
+    publication = ": ".join(part for part in (label if publication_type != "unknown" else "", venue) if part)
+    details = [value[0] if value else "", publication]
+    if row.get("citation_count") is not None:
+        hits = row["citation_count"]
+        details.append(f"{hits} 次被引" if os.environ.get("SCHOLARSPIDER_LANG") in {"zh", "zh-CN"}
+                       else f"{hits} citations")
+    if impact := _journal_impact(row):
+        details.append(f"JIF {impact['value']:.1f} ({impact['year']})")
+    return " · ".join(filter(None, details))
+
+
+def _print_results(rows: list[dict]) -> None:
+    for index, row in enumerate(rows, 1):
+        print(f"{index}. {row['title']}")
+        print(f"   {_paper_metadata(row)}")
+        if link := row.get("pdf_url") or row.get("url") or row.get("doi"):
+            print(f"   {link}")
+
+
+def add_result_options(parser):
+    parser.add_argument("--filter", default="", metavar="TEXT", help=console_text("按文字筛选结果"))
+    parser.add_argument("--language", choices=("all", "en", "zh"),
+                        help=console_text("筛选论文语言（默认显示全部语言）"))
+    parser.add_argument("--venue", help=console_text("按刊会全名筛选结果"))
+    parser.add_argument("--type", help=console_text("按文献类型筛选，例如 journal-article"))
+    parser.add_argument("--pdf", action="store_true", help=console_text("只显示有开放 PDF 的论文"))
+    parser.add_argument("--sort", choices=SORT_FIELDS, default="relevance", help=console_text(
+        "结果排序字段（同一语言优先级内，JIF 缺失项排在末尾，标题按字母和数字自然排序）"))
+    parser.add_argument("--direction", choices=("asc", "desc"), help=console_text("升序或降序"))
+
+
+def main(argv: list[str], *, on_results=None) -> int:
     parser = argparse.ArgumentParser(prog="scholarspider", description=console_text("检索学术论文"))
     commands = parser.add_subparsers(dest="command", required=True)
-    search = commands.add_parser("search", help=console_text("按主题、论文标题或 DOI 检索"))
+    search = commands.add_parser("search", help=console_text("按主题、论文标题或 DOI 检索"),
+        epilog="Run 'scholarspider sources' for source IDs and subject presets. "
+               "Examples: --sites crossref,arxiv or --sites venue:nejm,venue:jama. "
+               "Exit 0 for a completed search with no matches, or 1 if it failed to return papers.")
+    commands.add_parser("sources", help="List public sources and subject presets")
     search.add_argument("query", nargs="?", help=console_text("留空时交互输入"))
     source_options = search.add_mutually_exclusive_group()
     source_options.add_argument("--sites", help=console_text("逗号分隔的开放来源"))
@@ -438,14 +542,7 @@ def main(argv: list[str]) -> int:
     search.add_argument("--limit", type=int, default=20, help=console_text("最多在终端显示多少条"))
     search.add_argument("--year-from", default="", metavar="YEAR", help=console_text("起始出版年份"))
     search.add_argument("--year-to", default="", metavar="YEAR", help=console_text("截止出版年份"))
-    search.add_argument("--filter", default="", metavar="TEXT", help=console_text("按文字筛选结果"))
-    search.add_argument("--language", choices=("all", "en", "zh"),
-                        help=console_text("筛选论文语言，英文界面默认显示英文论文"))
-    search.add_argument("--venue", help=console_text("按刊会全名筛选结果"))
-    search.add_argument("--type", help=console_text("按文献类型筛选，例如 journal-article"))
-    search.add_argument("--pdf", action="store_true", help=console_text("只显示有开放 PDF 的论文"))
-    search.add_argument("--sort", choices=SORT_FIELDS, default="relevance", help=console_text("结果排序字段"))
-    search.add_argument("--direction", choices=("asc", "desc"), help=console_text("升序或降序"))
+    add_result_options(search)
     search.add_argument("--ris", type=Path, metavar="FILE", help=console_text("将全部筛选结果导出为 RIS"))
     search.add_argument("--save", type=int, metavar="N", help=console_text("收藏显示清单中的第 N 篇"))
     search.add_argument("--json", action="store_true", help=console_text("以 JSON 输出检索结果"))
@@ -482,6 +579,13 @@ def main(argv: list[str]) -> int:
     library.add_argument("--add-tag", action="append", default=[], help=console_text("添加标签，可重复"))
     library.add_argument("--remove-tag", action="append", default=[], help=console_text("移除标签，可重复"))
     args = parser.parse_args(argv)
+    if args.command == "sources":
+        print("Sources:")
+        for source in server.TOPIC_SOURCES:
+            print(f"  {source}  {VENUES.get(source, {}).get('title', '')}".rstrip())
+        print("Subject presets:")
+        print("  " + ", ".join(API_PRESETS))
+        return 0
     configure_console_logging()
     path = server.DEFAULT_RUNS_DIR.parent / "collections.json"
     try:
@@ -526,7 +630,7 @@ def main(argv: list[str]) -> int:
             else:
                 if not 1 <= args.rerun <= len(entries):
                     history.error(console_text("历史记录编号无效"))
-                return _replay(entries[args.rerun - 1], history, path)
+                return _replay(entries[args.rerun - 1], history, path, on_results=on_results)
         elif args.command == "library":
             entries = _collection_view(path, "library", args)
             if args.ris is not None and entries:
@@ -537,7 +641,7 @@ def main(argv: list[str]) -> int:
         else:
             if args.limit < 1:
                 search.error(console_text("--limit 必须大于 0"))
-            return _search(args, search, path)
+            return _search(args, search, path, on_results=on_results)
     except DeletionChanged:
         print(console_text("最近的删除记录已变化，请刷新后重试"), file=sys.stderr)
         return 1

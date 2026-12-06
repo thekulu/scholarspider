@@ -1,5 +1,5 @@
 import { $, el } from "./dom.js";
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 
 const deleteConfirmationKey = "scholarspider.skip-delete-confirmation";
 let skipDeleteConfirmation = false;
@@ -107,6 +107,23 @@ export function compareSortValues(a, b, direction) {
   const missingB = b == null || b === "";
   if (missingA || missingB) return Number(missingA) - Number(missingB);
   const order = typeof a === "number" ? a - b : String(a).localeCompare(String(b));
+  return direction === "asc" ? order : -order;
+}
+
+const titleCollators = new Map();
+
+export function titleSortKey(value) {
+  return String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "")
+    .replace(/[\p{P}\p{S}\s]+/gu, " ").trim();
+}
+
+export function compareTitles(a, b, direction = "asc") {
+  if (!a || !b) return Number(!a) - Number(!b);
+  const language = locale();
+  if (!titleCollators.has(language)) {
+    titleCollators.set(language, new Intl.Collator(language, { sensitivity: "base", numeric: true }));
+  }
+  const order = titleCollators.get(language).compare(a, b);
   return direction === "asc" ? order : -order;
 }
 

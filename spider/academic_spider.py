@@ -2155,13 +2155,31 @@ def apply_config_defaults(parser, argv) -> None:
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv[:1] and argv[0] in ("search", "history", "library", "strategy"):
+    if (not argv and sys.stdin.isatty() and sys.stdout.isatty()) or argv[:1] == ["tui"]:
+        from web.terminal import main as terminal_main
+
+        return terminal_main(argv[1:])
+    if argv[:1] and argv[0] in ("search", "history", "library", "strategy", "sources"):
         from web.search_cli import main as search_main
 
         return search_main(argv)
     parser = argparse.ArgumentParser(
         description=console_text("多站点学术搜索爬虫（断点去重、PDF 下载、可连接已有 Edge）"),
-        epilog=console_text("简洁检索用 search，查看本机记录用 history 或 library。"),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Interactive mode: scholarspider (or scholarspider tui).
+Type /help inside the session. Command reference:
+  scholarspider tui --help       Interactive commands and examples
+  scholarspider search --help    Search, filter, sort and export
+  scholarspider sources --help   List sources and subject presets
+  scholarspider history --help   List, sort, rerun and delete searches
+  scholarspider library --help   Manage, export and back up saved papers
+  scholarspider strategy --help  Manage existing CLI search strategies
+
+Set SCHOLARSPIDER_LANG=zh-CN for the Chinese terminal interface.
+All paper languages are shown by default. English papers sort first in the
+English interface. Chinese and English papers sort first in the Chinese
+interface. Use search --language to filter by language.
+""",
     )
     parser.add_argument("--version", action="version",
                         version=f"scholarspider {__version__}")

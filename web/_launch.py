@@ -55,7 +55,8 @@ def _running_services():
 def _reserve_page(url: str, window_id: str = "") -> bool:
     try:
         request = urllib.request.Request(
-            url + "api/launcher/open", data=json.dumps({"page": window_id}).encode(),
+            url + "api/launcher/open",
+            data=json.dumps({"page": window_id, "pid": os.getppid() if window_id else None}).encode(),
             headers={"Content-Type": "application/json"})
         with LOCAL_HTTP.open(request, timeout=0.4) as response:
             return json.load(response).get("ready") is True
