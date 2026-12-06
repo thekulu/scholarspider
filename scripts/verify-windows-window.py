@@ -79,6 +79,36 @@ def native_close(process):
     return hwnd and user.PostMessageW(hwnd, 0x0112, 0xF060, 0)  # WM_SYSCOMMAND / SC_CLOSE
 
 
+def window_diagnostics(process):
+    user = ctypes.windll.user32
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    user.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    user.EnumChildWindows.argtypes = (wintypes.HWND, callback_type, wintypes.LPARAM)
+    messages = []
+
+    @callback_type
+    def read_text(hwnd, _):
+        caption = ctypes.create_unicode_buffer(1024)
+        if user.GetWindowTextW(hwnd, caption, len(caption)):
+            messages.append(caption.value)
+        return True
+
+    @callback_type
+    def visit(hwnd, _):
+        pid = wintypes.DWORD()
+        user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        name = ctypes.create_unicode_buffer(64)
+        if pid.value == process.pid and user.GetClassNameW(hwnd, name, len(name)):
+            if name.value == '#32770':
+                user.EnumChildWindows(hwnd, read_text, 0)
+        return True
+
+    user.EnumWindows(visit, 0)
+    return messages
+
+
 def minimize(process):
     user = ctypes.windll.user32
     user.ShowWindowAsync.argtypes = (wintypes.HWND, ctypes.c_int)
@@ -154,7 +184,7 @@ def verify():
     # WebView2 shares one browser process per profile. The basic launcher check
     # uses the default profile without a debugging port.
     profile = TemporaryDirectory(prefix="ScholarSpider-window-", ignore_cleanup_errors=True)
-    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}",
+    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port} --disable-gpu",
            "WEBVIEW2_USER_DATA_FOLDER": profile.name}
     processes = []
     try:
@@ -173,7 +203,8 @@ def verify():
             service = get_json(endpoint + "api/state") is not None
             raise AssertionError(
                 f"{error} (launcher exit code: {first.poll()}, "
-                f"debugging endpoint reachable: {debugging}, local service reachable: {service})"
+                f"debugging endpoint reachable: {debugging}, local service reachable: {service}, "
+                f"launcher dialogs: {window_diagnostics(first)})"
             ) from error
         target = next(iter(initial.values()))
         assert target["url"] == endpoint
