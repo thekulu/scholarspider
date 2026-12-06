@@ -25,6 +25,18 @@ Search, organize, and export academic papers from your desktop.
 2. 在 **64 位 Windows 10 或 11** 上双击 **ScholarSpider.exe**。应用会准备内置 Python 并打开搜索窗口。如果提示缺少 WebView2，安装后再次双击。 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 3. 输入主题、论文标题或 DOI。试试 `Attention Is All You Need`，或在 **Help** 里点击一个与你学科相关的示例。
 
+### 用 Python 启动网页版
+
+需要 Python 3.11 或更新版本。在 GitHub 仓库选择 **Code → Download ZIP**，解压源码，然后在解压后的项目目录打开 PowerShell，依次运行：
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'
+py -3 -m pip install .
+py -3 -m web.server --open
+```
+
+浏览器会自动打开 ScholarSpider。使用期间保持 PowerShell 窗口打开，结束时按 `Ctrl+C`。
+
 > **首次启动默认英文界面。** 点顶栏 **Language → 简体中文** 可切换，应用会记住所选的界面语言。
 >
 > **论文语言有单独的筛选项。** 英文界面默认选 **English only**，简体中文界面默认选 **全部语言**。两种界面都能用中文检索。在英文界面查中文论文时，在结果区选 **Chinese only** 或 **All languages**。窄屏下先展开 **Filters**。
@@ -120,6 +132,18 @@ scholarspider search "Attention Is All You Need"
 On **64-bit Windows 10 or 11**, download the **Windows x64 ZIP** from [GitHub Releases](https://github.com/thekulu/scholarspider/releases/latest), extract the entire folder, and double-click **ScholarSpider.exe**. It opens the search window using its bundled Python runtime. If the launcher prompts for WebView2, install it and open the app again. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 
 Try `Attention Is All You Need`, paste a DOI, or choose an example under **Help**. Use **Text size** in the top bar to adjust the display.
+
+#### Start the web app with Python
+
+Requires Python 3.11 or later. In the GitHub repository, choose **Code → Download ZIP**, extract the source, and open PowerShell in the extracted project folder. Run these commands in order.
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'
+py -3 -m pip install .
+py -3 -m web.server --open
+```
+
+ScholarSpider opens in your browser. Keep PowerShell open while using the app and press `Ctrl+C` when you're done.
 
 > **The app starts in English.** To switch to Simplified Chinese, choose **Language → 简体中文** in the top bar. The app remembers your choice.
 >
