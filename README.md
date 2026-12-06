@@ -19,9 +19,11 @@ Search, organize, and export academic papers from your desktop.
 
 ## 快速开始
 
-1. 从 [GitHub Releases](https://github.com/thekulu/scholarspider/releases/latest) 下载 **Windows x64 ZIP**，解压整个文件夹。
-2. 在 **64 位 Windows 10 或 11** 上双击 **ScholarSpider.exe**。应用会准备内置 Python 并打开搜索窗口。如果提示缺少 WebView2，安装后再次双击。 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+1. 在 **64 位 Windows 10 或 11** 上，从 [GitHub Releases](https://github.com/thekulu/scholarspider/releases/latest) 下载并运行 **ScholarSpider-Setup.exe**。
+2. 安装完成后，从开始菜单打开 **ScholarSpider**。应用自带 Python。如果提示缺少 WebView2，请安装后重新打开。 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 3. 输入主题、论文标题或 DOI。试试 `Attention Is All You Need`，或在 **Help** 里点击一个与你学科相关的示例。
+
+也可下载 **Windows x64 ZIP**，解压整个文件夹后双击 **ScholarSpider.exe**。
 
 ### 用 Python 启动网页版
 
@@ -127,7 +129,9 @@ scholarspider search "Attention Is All You Need"
 
 ### Start on Windows
 
-On **64-bit Windows 10 or 11**, download the **Windows x64 ZIP** from [GitHub Releases](https://github.com/thekulu/scholarspider/releases/latest), extract the entire folder, and double-click **ScholarSpider.exe**. It opens the search window using its bundled Python runtime. If the launcher prompts for WebView2, install it and open the app again. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+On **64-bit Windows 10 or 11**, download and run **ScholarSpider-Setup.exe** from [GitHub Releases](https://github.com/thekulu/scholarspider/releases/latest). After installation, open **ScholarSpider** from the Start menu. Python is bundled. If prompted for WebView2, install it and reopen the app. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+
+For portable use, download the **Windows x64 ZIP**, extract the entire folder, and double-click **ScholarSpider.exe**.
 
 Try `Attention Is All You Need`, paste a DOI, or choose an example under **Help**. Use **Text size** in the top bar to adjust the display.
 
