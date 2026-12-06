@@ -4,8 +4,13 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+
+[assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 
 internal static class ScholarSpiderLauncher
 {
@@ -65,7 +70,13 @@ internal static class ScholarSpiderLauncher
     private static string PreparePython()
     {
         var assembly = typeof(ScholarSpiderLauncher).Assembly;
-        string runtime = Path.Combine(Root, "out", "runtime", assembly.ManifestModule.ModuleVersionId.ToString("N"));
+        string project = Root.TrimEnd(Path.DirectorySeparatorChar);
+        string projectId;
+        using (var sha = SHA256.Create())
+            projectId = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(project))).Replace("-", "").Substring(0, 24);
+        // Native DLL loading can still fail when an extracted dependency has a long path.
+        string runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ScholarSpider", "rt", projectId, assembly.ManifestModule.ModuleVersionId.ToString("N"));
         string executable = Path.Combine(runtime, "python.exe");
         if (File.Exists(executable))
             return executable;
@@ -79,6 +90,13 @@ internal static class ScholarSpiderLauncher
             using (Stream payload = assembly.GetManifestResourceStream("ScholarSpider.Python"))
             using (var archive = new ZipArchive(payload, ZipArchiveMode.Read))
                 archive.ExtractToDirectory(staging);
+            string paths = Path.Combine(staging, "python313._pth");
+            var entries = File.ReadAllLines(paths);
+            int projectEntry = Array.IndexOf(entries, @"..\..\..");
+            if (projectEntry < 0)
+                throw new InvalidDataException("The bundled Python runtime is missing its project path.");
+            entries[projectEntry] = project;
+            File.WriteAllLines(paths, entries, new UTF8Encoding(false));
             Directory.Move(staging, runtime);
             return executable;
         }

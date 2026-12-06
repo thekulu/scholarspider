@@ -2,7 +2,16 @@
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $runs = Join-Path $repo 'out\web-runs'
-$runtime = Join-Path $repo 'out\runtime'
+$projectPath = $repo.TrimEnd([IO.Path]::DirectorySeparatorChar)
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+    $projectId = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($projectPath))).Replace('-', '').Substring(0, 24)
+} finally {
+    $sha.Dispose()
+}
+$binary = Join-Path $repo 'ScholarSpider.exe'
+$buildId = [Reflection.Assembly]::LoadFile($binary).ManifestModule.ModuleVersionId.ToString('N')
+$runtime = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "ScholarSpider\rt\$projectId\$buildId"
 if (Test-Path -LiteralPath $runtime) { throw 'Use a checkout without an extracted runtime.' }
 
 function Find-LocalService {
@@ -22,7 +31,7 @@ $launcher = $null
 $oldPath = $env:Path
 try {
     $env:Path = "$env:WINDIR\System32;$env:WINDIR"
-    $launcher = Start-Process -FilePath (Join-Path $repo 'ScholarSpider.exe') -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
+    $launcher = Start-Process -FilePath $binary -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
     $deadline = (Get-Date).AddSeconds(45)
     do {
         $url = Find-LocalService
