@@ -25,6 +25,7 @@ internal sealed class ScholarSpiderWindow : Form
     private bool closeApproved;
     private bool closeRequested;
     private bool closeDialogReady;
+    private bool navigationComplete;
 
     public ScholarSpiderWindow(Uri endpoint, string windowId, string appData)
     {
@@ -66,13 +67,18 @@ internal sealed class ScholarSpiderWindow : Form
                 {
                     if (IsAppPage(navigation.Uri))
                     {
+                        navigationComplete = false;
                         closeDialogReady = false;
-                        if (closeRequested)
-                            closeDialogTimer.Start();
                         return;
                     }
                     navigation.Cancel = true;
                     OpenLink(navigation.Uri);
+                };
+                view.NavigationCompleted += (s, navigation) =>
+                {
+                    navigationComplete = true;
+                    if (closeRequested && !closeDialogReady)
+                        StartCloseTimer();
                 };
                 view.NewWindowRequested += (s, request) =>
                 {
@@ -93,7 +99,10 @@ internal sealed class ScholarSpiderWindow : Form
                             view.PostWebMessageAsString(File.Exists(preference)
                                 ? "close-reminder-skipped" : "close-reminder-enabled");
                             if (closeRequested)
+                            {
+                                StartCloseTimer();
                                 ShowCloseDialog();
+                            }
                             break;
                         case "close-dialog-shown":
                             if (closeRequested)
@@ -148,13 +157,21 @@ internal sealed class ScholarSpiderWindow : Form
         {
             args.Cancel = true;
             closeRequested = true;
-            closeDialogTimer.Start();
+            StartCloseTimer();
             if (closeDialogReady)
                 ShowCloseDialog();
         }
         base.OnFormClosing(args);
         if (!args.Cancel)
             Hide();
+    }
+
+    private void StartCloseTimer()
+    {
+        closeDialogTimer.Stop();
+        // A cold WebView2 process can take longer to open than an existing page.
+        closeDialogTimer.Interval = navigationComplete || closeDialogReady ? 4000 : 15000;
+        closeDialogTimer.Start();
     }
 
     private void ShowCloseDialog()

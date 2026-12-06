@@ -166,7 +166,15 @@ def verify():
         assert ctypes.windll.user32.IsZoomed(hwnd), "The launcher window must start maximized"
         print("The native window starts maximized.", flush=True)
         wait_for(lambda: native_close(first), "native close on the first visible window")
-        initial = wait_for(lambda: targets(port), "first WebView2 page")
+        try:
+            initial = wait_for(lambda: targets(port), "first WebView2 page")
+        except AssertionError as error:
+            debugging = get_json(f"http://127.0.0.1:{port}/json/version") is not None
+            service = get_json(endpoint + "api/state") is not None
+            raise AssertionError(
+                f"{error} (launcher exit code: {first.poll()}, "
+                f"debugging endpoint reachable: {debugging}, local service reachable: {service})"
+            ) from error
         target = next(iter(initial.values()))
         assert target["url"] == endpoint
         prompt = "document.querySelector('#close-page-dialog')?.open"
