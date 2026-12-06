@@ -15,7 +15,7 @@ from .util import LOG
 EXPORT_FORMATS = ("bibtex", "ris", "csv")
 
 
-_YEAR_IN_TEXT = re.compile(r"(?:19|20)\d{2}")
+_YEAR_IN_TEXT = re.compile(r"(?<![0-9])(?:19[0-9]{2}|[2-9][0-9]{3})(?![0-9])")
 
 
 # What a row's status says about the paper being safely on disk.  The export

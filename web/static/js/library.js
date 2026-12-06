@@ -75,7 +75,7 @@ function snapshot(row) {
     title: row.title || "", authors: row.authors || "", venue: row.venue || "",
     site: row.site || "", date: row.date || "", type: row.type || "",
     doi: row.doi || "", url: row.url || "", pdf_url: row.pdf_url || "",
-    abstract: row.abstract || "", citation_count: row.citation_count || 0,
+    abstract: row.abstract || "", citation_count: row.citation_count ?? null, access: row.access || "",
     relevance: row.relevance, source_rank: row.source_rank,
   };
 }
@@ -115,22 +115,13 @@ export async function saveEntry(row, { tags = [], note = "" } = {}) {
   return true;
 }
 
-export async function toggleSaved(row) {
-  const key = rowKey(row);
-  const items = read(LIB_KEY);
-  const index = items.findIndex((entry) => entry.key === key);
-  if (index >= 0) {
-    if (!await write(LIB_KEY, "remove", [{ key }])) return null;
-    refreshLibraryButton();
-    return false;
-  }
-  return await saveEntry(row) ? true : null;
-}
-
-export async function removeEntry(key) {
-  if (!await write(LIB_KEY, "remove", [{ key }])) return false;
-  refreshLibraryButton();
-  return true;
+export async function removeCollectionEntries(kind, keys) {
+  const collection = kind === "history" ? SEARCH_KEY : LIB_KEY;
+  const removed = await (keys
+    ? write(collection, "remove", keys.map(key => ({ key })))
+    : write(collection, "clear", []));
+  if (removed && collection === LIB_KEY) refreshLibraryButton();
+  return removed;
 }
 
 export function refreshLibraryButton() {
@@ -149,8 +140,12 @@ export function recordSearch({ query, sources, startedAt, years, browserSites })
 
 export async function createBackup() {
   await writes;
-  const data = await api("/api/collections");
-  return { version: 1, ...data };
+  const { library, searches, strategies = [] } = await api("/api/collections");
+  return { version: 1, library, searches, strategies };
+}
+
+export function organizeLibrary(keys, changes) {
+  return write(LIB_KEY, "organize", keys.map(key => ({ key, ...changes })));
 }
 
 export function restoreBackup(backup) {
@@ -162,6 +157,7 @@ export function restoreBackup(backup) {
   return pending;
 }
 
+
 export function listSearches() {
   const recent = [...read(SEARCH_KEY)].sort((a, b) =>
     String(b.savedAt || "").localeCompare(String(a.savedAt || "")));
@@ -171,13 +167,5 @@ export function listSearches() {
     if (query && !unique.has(query.toLowerCase())) unique.set(query.toLowerCase(), entry);
   }
   return [...unique.values()];
-}
-
-export function removeSearch(query) {
-  const text = query.trim().toLowerCase();
-  const entries = read(SEARCH_KEY)
-    .filter((entry) => entry.query?.trim().toLowerCase() === text)
-    .map(({ key }) => ({ key }));
-  return write(SEARCH_KEY, "remove", entries);
 }
 

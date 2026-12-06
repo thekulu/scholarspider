@@ -1,4 +1,5 @@
 import venueCatalog from "./venue-catalog.json" with { type: "json" };
+import venueMetrics from "./venue-metrics.json" with { type: "json" };
 import { locale, t } from "./i18n.js";
 
 /* 检索结果、论文详情和 RIS 导出。 */
@@ -7,16 +8,195 @@ import { $, $$, clear, el, setDisabled, setText } from "./dom.js";
 import { html, render } from "./html.js";
 import { latest, post } from "./api.js";
 import { yearOf } from "./format.js";
+import { logText } from "./log.js";
 import { searchRunning, state } from "./store.js";
 import { saveSearchView } from "./search-session.js";
-import { deferResultUpdate, flushResultUpdates, holdResultUpdates, toast } from "./ui.js";
 import {
-  isSaved, rowKey, toggleSaved,
+  compareSortValues, defaultSortDirection, deferResultUpdate, flushResultUpdates, holdResultUpdates,
+  confirmDeletion, showSortDirection, toast, wireSortControl,
+} from "./ui.js";
+import {
+  isSaved, removeCollectionEntries, rowKey, saveEntry,
 } from "./library.js";
 
 const resultRequests = latest();
 const normalise = (value) => String(value || "").trim().toLowerCase();
-let resultSort = "relevance";
+let venuePack = "default";
+const venueKey = value => normalise(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const venueIdByName = new Map(Object.entries(venueCatalog.venues)
+  .flatMap(([id, { title, label }]) => [title, label].map(name => [venueKey(name), id])));
+const journalImpacts = new Map(Object.entries(venueMetrics.journalImpact)
+  .map(([id, metric]) => [venueKey(venueCatalog.venues[id].title), { ...metric, journal: venueCatalog.venues[id].title }]));
+
+export function journalImpact(row) {
+  if (["preprint", "working-paper", "proceedings-article"].includes(publicationType(row.type))) return null;
+  const name = row.venue || venueCatalog.venues[row.site]?.title;
+  return journalImpacts.get(venueKey(name)) ?? null;
+}
+
+function impactLabel(impact) {
+  return t("{0} 年 JIF {1}", impact.year, impact.value.toFixed(1));
+}
+
+function matchingVenue(row, id) {
+  const venue = venueCatalog.venues[id];
+  if (!venue) return venueKey(row.venue) === id;
+  const name = venueKey(row.venue);
+  return row.site === id || [venue.title, venue.label].some(value => {
+    const key = venueKey(value);
+    return key && (name === key || (key.length > 3 && (` ${name} `).includes(` ${key} `) && /proceedings|conference|symposium/.test(name)));
+  });
+}
+
+export function setVenuePack(pack) {
+  venuePack = pack;
+  fillResultFacets();
+}
+
+export function renderMath(node) {
+  if (!globalThis.temml || !node.textContent) return;
+  const pattern = /(\$\$[^$]+\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+\$)/g;
+  const text = node.textContent;
+  if (!pattern.test(text)) return;
+  clear(node);
+  for (const part of text.split(pattern)) {
+    if (!part) continue;
+    if (!part.startsWith("$") && !part.startsWith("\\(") && !part.startsWith("\\[")) { node.append(part); continue; }
+    const display = part.startsWith("$$") || part.startsWith("\\[");
+    const size = part.startsWith("$$") || part.startsWith("\\") ? 2 : 1;
+    const math = el("span", { class: "math-formula" });
+    try { globalThis.temml.render(part.slice(size, -size), math, { displayMode: display, trust: false, throwOnError: true }); }
+    catch { math.textContent = part; }
+    node.append(math);
+  }
+}
+
+export function paperMetadata(row) {
+  const citation = row.citation_count == null ? t("被引数据：来源未提供") : t("{0} 次被引", Number(row.citation_count).toLocaleString(locale()));
+  const fields = [row.venue, yearOf(row.date), row.type && typeLabel(row.type), citation].filter(Boolean);
+  const impact = journalImpact(row);
+  const metric = impact && el("a", { class: "paper-jif", href: impact.url, target: "_blank",
+    rel: "noopener noreferrer", text: impactLabel(impact),
+    "aria-label": t("{0} 的期刊影响因子：{1}", impact.journal, impactLabel(impact)) });
+  return el("div", { class: "paper-metadata" },
+    el("p", { class: "result-authors", text: authorList(row) || t("未标注") }),
+    el("p", { class: "result-meta" }, fields.map(text => el("span", { text })), metric),
+    el("p", { class: "result-origin" }, el("span", { text: `${t("来源")} · ${siteLabel(row.site || "") || t("未标注")}` }), el("span", { text: t("获取方式：{0}", accessLabel(row)) })));
+}
+
+const emptyRows = [];
+let facetRows, facetPack, facetLocale;
+const facetGroups = {};
+const renderedFacets = new WeakMap();
+
+function venueName(id) {
+  const { title, label } = venueCatalog.venues[id];
+  if (venueMetrics.names[id]) return venueMetrics.names[id];
+  return /^[A-Z][A-Z-]{1,7}$/.test(label) && !title.includes(label) ? `${title} (${label})` : title;
+}
+
+function subjectVenueGroups() {
+  const packs = venuePack === "all" ? Object.keys(venueCatalog.packs).filter(pack => pack !== "default") : [venuePack];
+  return packs.map(pack => ({
+    label: pack === "default" ? t("综合期刊") : document.querySelector(`[data-preset="${pack}"]`)?.textContent.trim(),
+    entries: (pack === "default" ? ["venue:nature", "venue:science"] : venueCatalog.packs[pack] || [])
+      .filter(id => locale() !== "en" || venueCatalog.venues[id].language !== "zh")
+      .map(id => ({ id, label: venueName(id) })),
+  })).filter(group => group.entries.length);
+}
+
+function setFacetOptions(kind, allLabel, groups) {
+  const select = $(`result-${kind}`);
+  const previous = select.value;
+  const all = { id: "", label: t(allLabel) };
+  facetGroups[kind] = [{ entries: [all] }, ...groups];
+  const labels = new Map(facetGroups[kind].flatMap(group => group.entries.map(entry => [entry.id, entry.label])));
+  select.replaceChildren(...Array.from(labels, ([value, text]) => el("option", { value, text })));
+  select.value = labels.has(previous) ? previous : "";
+  syncFacet(kind);
+}
+
+function filterVenueOptions() {
+  const query = normalise($("venue-option-search").value);
+  let matches = 0;
+  for (const section of $("venue-filter-options").children) {
+    let visible = false;
+    for (const button of section.querySelectorAll("button")) {
+      button.hidden = Boolean(button.value && !normalise(button.textContent).includes(query));
+      if (!button.hidden) {
+        visible = true;
+        if (button.value) matches++;
+      }
+    }
+    section.hidden = !visible;
+  }
+  $("venue-option-empty").hidden = matches > 0;
+}
+
+function syncFacet(kind) {
+  const select = $(`result-${kind}`);
+  const label = $(`${kind}-filter-label`);
+  const selected = select.selectedOptions[0];
+  label.hidden = !selected?.value;
+  label.textContent = label.hidden ? "" : selected.textContent;
+  label.title = label.textContent;
+  const dropdown = $(`${kind}-filter`);
+  if (!dropdown.open || !facetGroups[kind]) return;
+  const host = $(`${kind}-filter-options`);
+  if (renderedFacets.get(host) !== facetGroups[kind]) {
+    const sections = facetGroups[kind].map(({ label, entries }) => {
+      const section = el("div");
+      if (label) section.append(el("h3", { text: label }));
+      for (const entry of entries) {
+        const option = el("button", { type: "button", value: entry.id, text: entry.label,
+          onclick: () => {
+            select.value = entry.id;
+            dropdown.open = false;
+            select.dispatchEvent(new Event("change"));
+            dropdown.querySelector("summary").focus({ preventScroll: true });
+          } });
+        section.append(option);
+      }
+      return section;
+    });
+    host.replaceChildren(...sections);
+    renderedFacets.set(host, facetGroups[kind]);
+  }
+  if (kind === "venue") filterVenueOptions();
+  for (const option of host.querySelectorAll("button")) option.setAttribute("aria-pressed", String(option.value === select.value));
+}
+
+function fillResultFacets() {
+  const rows = state.results?.rows || emptyRows;
+  const language = locale();
+  if (facetRows === rows && facetPack === venuePack && facetLocale === language) return;
+  facetRows = rows;
+  facetPack = venuePack;
+  facetLocale = language;
+  const seen = new Set();
+  const groups = subjectVenueGroups().map(({ label, entries }) => ({ label, entries: entries.filter(({ id }) => {
+    if (seen.has(id) || !rows.some(row => matchingVenue(row, id))) return false;
+    seen.add(id);
+    return true;
+  }) })).filter(group => group.entries.length);
+  const recommended = [...seen];
+  const observed = new Map();
+  for (const row of rows) {
+    if (!row.venue && !venueCatalog.venues[row.site]) continue;
+    if (recommended.some(id => matchingVenue(row, id))) continue;
+    const known = venueCatalog.venues[row.site] ? row.site : venueIdByName.get(venueKey(row.venue));
+    const id = known || venueKey(row.venue);
+    if (id && !observed.has(id)) {
+      observed.set(id, { id, label: known ? venueName(id) : row.venue });
+    }
+  }
+  const inResults = [...observed.values()].sort((a, b) => a.label.localeCompare(b.label, language));
+  if (inResults.length) groups.push({ label: groups.length ? t("其他命中刊会") : "", entries: inResults });
+  setFacetOptions("venue", "全部期刊和会议", groups);
+  const types = [...new Set(rows.map(row => publicationType(row.type)))].map(id => ({ id, label: typeLabel(id) }));
+  types.sort((a, b) => a.label.localeCompare(b.label, language));
+  setFacetOptions("type", "全部文献类型", [{ entries: types }]);
+}
 
 
 export async function loadResults(dir) {
@@ -50,7 +230,8 @@ export function refreshSearchResults(search) {
       }
       if (search !== state.searchMeta) return;
       search.resultsDirty = false;
-      const batches = [...search.sourceBatches.flat(), search.browser.rows].filter(batch => batch.length);
+      const batches = [...search.sourceBatches.flat(), search.restoredRows || [], search.browser.rows]
+        .filter(batch => batch.length);
       const start = performance.now();
       const rows = batches.length > 1
         ? (await post("/api/topic/merge", { batches })).rows
@@ -93,33 +274,62 @@ export function resetResults(years = ["", ""]) {
   renderResults();
 }
 
+let filteredSource;
+const filteredViews = new Map();
+const rowSearchText = new WeakMap();
+
 export function visibleRows({ language = $("result-language").value } = {}) {
   const term = normalise($("quick-filter").value);
   const onlyPdf = $("only-oa").checked;
+  const venue = $("result-venue").value;
+  const type = $("result-type").value;
+  const resultSort = $("result-sort").value;
+  const direction = $("result-sort-direction").dataset.direction;
   const [from, to] = searchYears().map(Number);
-  const rows = (state.results?.rows || []).filter((row) => {
+  const source = state.results?.rows || emptyRows;
+  if (source !== filteredSource) {
+    filteredSource = source;
+    filteredViews.clear();
+  }
+  const key = JSON.stringify([language, term, onlyPdf, venue, type, from, to, resultSort, direction]);
+  if (filteredViews.has(key)) return filteredViews.get(key);
+  const rows = source.filter((row) => {
     if (language && rowLanguage(row) !== language) return false;
     if (onlyPdf && !row.pdf_url) return false;
-    const year = Number(yearOf(row.date));
-    if ((from && year < from) || (to && (!year || year > to))) return false;
-    return !term || normalise(
-      [row.title, row.authors, row.venue, row.abstract].filter(Boolean).join(" ")
-    ).includes(term);
+    if (venue && !matchingVenue(row, venue)) return false;
+    if (type && publicationType(row.type) !== type) return false;
+    if (from || to) {
+      const year = Number(yearOf(row.date));
+      if ((from && year < from) || (to && (!year || year > to))) return false;
+    }
+    if (!term) return true;
+    if (!rowSearchText.has(row)) {
+      rowSearchText.set(row, normalise([row.title, row.authors, row.venue, row.abstract].filter(Boolean).join(" ")));
+    }
+    return rowSearchText.get(row).includes(term);
   });
   const byTitle = (a, b) => String(a.title || "").localeCompare(String(b.title || ""));
-  const byCitations = (a, b) => (b.citation_count || 0) - (a.citation_count || 0);
-  const byDate = (a, b) => yearOf(b.date).localeCompare(yearOf(a.date));
-  const comparators = {
-    relevance: (a, b) => {
-      if (a.topic_rank != null && b.topic_rank != null) return a.topic_rank - b.topic_rank;
-      return (Number(b.relevance) || 0) - (Number(a.relevance) || 0) || byCitations(a, b);
-    },
-    date: byDate,
-    cited: byCitations,
+  const valueFor = {
+    date: row => row.date,
+    cited: row => row.citation_count == null ? null : Number(row.citation_count),
+    jif: row => journalImpact(row)?.value,
+    title: row => row.title,
   };
-  const order = comparators[resultSort];
-  rows.sort((a, b) => order(a, b) || byTitle(a, b));
-  return { rows };
+  const value = valueFor[resultSort];
+  if (value) {
+    rows.sort((a, b) => compareSortValues(value(a), value(b), direction) || byTitle(a, b));
+  } else {
+    const relevance = (a, b) => {
+      if (a.topic_rank != null && b.topic_rank != null) return a.topic_rank - b.topic_rank;
+      return (Number(b.relevance) || 0) - (Number(a.relevance) || 0)
+        || (b.citation_count || 0) - (a.citation_count || 0);
+    };
+    rows.sort((a, b) => (direction === "asc" ? relevance(b, a) : relevance(a, b)) || byTitle(a, b));
+  }
+  if (filteredViews.size >= 4) filteredViews.delete(filteredViews.keys().next().value);
+  const view = { rows };
+  filteredViews.set(key, view);
+  return view;
 }
 
 export function updateExportRecordButton() {
@@ -133,8 +343,11 @@ const renderLiveResults = () => renderResults({ live: true });
 
 export function renderResults({ live = false } = {}) {
   if (live && deferResultUpdate(renderLiveResults)) return;
+  renderSearchProgress();
   const host = $("results");
   const focused = document.activeElement;
+  const pagination = focused?.closest(".results-pagination");
+  const pageAction = pagination && focused.dataset.pageAction;
   const entry = host.contains(focused) ? focused.closest(".result-entry") : null;
   const control = entry && resultControls.find(selector => focused.matches(selector));
   const top = control ? focused.getBoundingClientRect().top : null;
@@ -142,9 +355,10 @@ export function renderResults({ live = false } = {}) {
   const data = state.results;
   const allRows = data?.rows || [];
   $("search-results-section").classList.toggle("has-results", Boolean(data));
-  $("result-sort").hidden = !allRows.length;
+  $("result-sort-control").hidden = !allRows.length;
   $("result-export").hidden = !data;
   if (!data) $("result-export").open = false;
+  fillResultFacets();
   renderFilterSummary();
   setDisabled($("export-btn"), true);
   updateExportRecordButton();
@@ -163,6 +377,7 @@ export function renderResults({ live = false } = {}) {
     if (index >= 0) resultPage = Math.floor(index / PAGE_SIZE);
   }
   if (rows.length) host.append(rowsGroup(rows));
+  if (pageAction) focusPagination(pagination.dataset.position, pageAction);
   if (control) {
     const match = [...host.querySelectorAll(".result-entry")]
       .find(row => row.dataset.paperKey === entry.dataset.paperKey);
@@ -174,14 +389,16 @@ export function renderResults({ live = false } = {}) {
   }
 }
 
-let searchProgress = "";
+let searchProgress = { message: "" };
 
 function renderSearchProgress() {
-  setText($("search-status"), searchProgress);
+  const host = $("search-status");
+  const text = logText(searchProgress);
+  if (host.textContent !== text) setText(host, text);
 }
 
-export function setSearchProgress(text) {
-  searchProgress = text;
+export function setSearchProgress(message, ...args) {
+  searchProgress = { message, args };
   if (!deferResultUpdate(renderSearchProgress)) renderSearchProgress();
 }
 
@@ -234,7 +451,8 @@ export function renderSearchOutcome(shown) {
   action.dataset.operation = operation;
 }
 
-const resultFilters = ["quick-filter", "result-language", "result-year-from", "result-year-to", "result-sort"];
+const resultFilters = ["quick-filter", "result-language", "result-year-from", "result-year-to",
+  "result-sort", "result-venue", "result-type"];
 let viewSavePending = false;
 
 function queueSearchViewSave() {
@@ -250,6 +468,7 @@ function queueSearchViewSave() {
       results: state.results,
       browserJobId: state.mergeMode ? state.jobId : null,
       filters: Object.fromEntries(resultFilters.map(id => [id, $(id).value])),
+      sortDirection: $("result-sort-direction").dataset.direction,
       onlyPdf: $("only-oa").checked,
       expanded: $("filter-toggle").getAttribute("aria-expanded"),
       page: resultPage,
@@ -258,15 +477,25 @@ function queueSearchViewSave() {
 }
 
 export function restoreResultView(view) {
-  for (const id of resultFilters) $(id).value = view.filters[id];
+  fillResultFacets();
+  for (const id of resultFilters) {
+    const value = view.filters[id] ?? "";
+    $(id).value = id === "result-type" && value ? publicationType(value) : value;
+  }
   $("only-oa").checked = view.onlyPdf;
   $("filter-toggle").setAttribute("aria-expanded", view.expanded);
-  resultSort = $("result-sort").value || "relevance";
+  const field = $("result-sort");
+  const legacyOldest = view.filters["result-sort"] === "oldest";
+  field.value = legacyOldest ? "date" : field.value || "relevance";
+  showSortDirection($("result-sort-direction"),
+    view.sortDirection ?? (legacyOldest ? "asc" : defaultSortDirection(field.value)));
   resultPage = view.page;
   renderResults();
 }
 
 function renderFilterSummary() {
+  syncFacet("venue");
+  syncFacet("type");
   const language = $("result-language");
   const query = $("quick-filter").value.trim();
   const [from, to] = searchYears();
@@ -279,6 +508,7 @@ function renderFilterSummary() {
     years,
     $("only-oa").checked ? t("仅看有 PDF") : "",
     query ? `“${query}”` : "",
+    ...["result-venue", "result-type"].map(id => $(id).value ? $(id).selectedOptions[0]?.textContent : ""),
   ].filter(Boolean).join(" · ");
   const node = $("filter-summary");
   node.textContent = summary;
@@ -333,6 +563,9 @@ const VENUE_SITE_LABELS = {
   "openalex": "OpenAlex",
   "crossref": "Crossref",
   "arxiv": "arXiv",
+  "openreview": "OpenReview",
+  "hal": "HAL",
+  "zenodo": "Zenodo",
   "pubmed": "PubMed",
   "europepmc": "Europe PMC",
   "inspire": "INSPIRE",
@@ -341,7 +574,7 @@ const VENUE_SITE_LABELS = {
   "semantic-scholar": "Semantic Scholar",
   "cnki": "知网",
   "wanfang": "万方",
-  "cqvip": "维普",
+  "cqvip": "维普期刊库",
   "acl-index": "ACL 索引",
   "cvf-index": "CVF 索引",
   "pmlr-index": "PMLR 索引",
@@ -355,15 +588,28 @@ export function siteLabel(site) {
   return t(venueCatalog.venues[site]?.label || VENUE_SITE_LABELS[site] || site);
 }
 
+function publicationType(value) {
+  const type = normalise(value);
+  const aliases = {
+    article: "journal-article", "journal article": "journal-article",
+    "conference article": "proceedings-article", "conference-paper": "proceedings-article",
+    "conference paper": "proceedings-article", "posted-content": "preprint",
+    "book chapter": "book-chapter", "working paper": "working-paper", "review-article": "review",
+  };
+  return (Object.hasOwn(aliases, type) ? aliases[type] : type) || "unknown";
+}
+
 function typeLabel(value) {
-  const type = String(value || "").toLowerCase();
-  if (type.includes("review")) return t("综述");
-  if (type.includes("preprint") || type === "posted-content") return t("预印本");
-  if (type.includes("proceedings")) return t("会议论文");
-  if (type === "book" || type.includes("book-chapter")) return t("图书/章节");
-  if (type.includes("dataset")) return t("数据集");
-  if (type === "article" || type.includes("journal")) return t("期刊论文");
-  return value || t("未标注");
+  const type = publicationType(value);
+  const labels = {
+    "journal-article": "期刊论文", "proceedings-article": "会议论文", review: "综述",
+    preprint: "预印本", book: "图书", "book-chapter": "图书章节", "working-paper": "工作论文",
+    dataset: "数据集", dissertation: "学位论文", report: "报告",
+    editorial: "社论", letter: "通信", correction: "勘误", retraction: "撤稿",
+    unknown: "未标注文献类型",
+  };
+  const label = Object.hasOwn(labels, type) ? labels[type] : "";
+  return label ? t(label) : type.replaceAll("-", " ").replace(/^\p{L}/u, letter => letter.toUpperCase());
 }
 
 function accessLabel(row) {
@@ -374,13 +620,13 @@ function accessLabel(row) {
 }
 
 export function fillYearOptions() {
-  const now = new Date().getFullYear();
+  const [first, latest] = document.documentElement.dataset.searchYears.split(":").map(Number);
   for (const id of ["result-year-from", "result-year-to"]) {
     const select = $(id);
     if (!select) continue;
     clear(select);
     select.append(el("option", { value: "", text: id.endsWith("from") ? t("不限起始年") : t("不限结束年") }));
-    for (let year = now; year >= 1900; year -= 1) {
+    for (let year = latest; year >= first; year -= 1) {
       select.append(el("option", { value: String(year), text: String(year) }));
     }
   }
@@ -391,7 +637,7 @@ export function defaultResultLanguage() {
 }
 
 function clearFilters(language = defaultResultLanguage()) {
-  for (const id of ["quick-filter", "result-year-from", "result-year-to"]) {
+  for (const id of ["quick-filter", "result-year-from", "result-year-to", "result-venue", "result-type"]) {
     $(id).value = "";
   }
   $("result-language").value = language;
@@ -409,25 +655,14 @@ export function openPaperDetail(row) {
   const body = $("paper-detail-body");
   if (!dialog || !body) return;
   $("paper-detail-title").textContent = row.title || t("论文详情");
+  renderMath($("paper-detail-title"));
   clear(body);
 
-  const meta = [
-    authorList(row),
-    row.venue,
-    yearOf(row.date),
-    siteLabel(row.site || ""),
-    typeLabel(row.type),
-    row.citation_count === null || row.citation_count === undefined
-      ? "" : t("{0} 次被引", Number(row.citation_count) || 0),
-  ].filter(Boolean).join(" · ");
-  if (meta) body.append(el("p", { class: "paper-meta", text: meta }));
-
-  body.append(el("p", {
-    class: "paper-access",
-    text: t("获取方式：{0}", accessLabel(row)),
-  }));
+  body.append(paperMetadata(row));
   if (row.abstract) {
-    body.append(el("p", { class: "paper-abstract", text: row.abstract }));
+    const abstract = el("p", { class: "paper-abstract", text: row.abstract });
+    renderMath(abstract);
+    body.append(el("h4", { class: "paper-subhead", text: t("摘要") }), abstract);
   }
 
   body.append(el("h4", { class: "paper-subhead", text: t("全文与来源") }));
@@ -442,7 +677,7 @@ export function openPaperDetail(row) {
     if (!url || seen.has(url)) continue;
     seen.add(url);
     list.append(el("a", {
-      class: "btn subtle small", href: url, target: "_blank", rel: "noopener",
+      class: `btn subtle small${label === "PDF" ? " action-pdf" : ""}`, href: url, target: "_blank", rel: "noopener",
       text: label,
     }));
   }
@@ -457,33 +692,64 @@ export function openPaperDetail(row) {
   if (!dialog.open) dialog.showModal();
 }
 
+function focusPagination(position, action) {
+  const nav = $("results").querySelector(`.results-pagination[data-position="${position}"]`);
+  const button = nav?.querySelector(`[data-page-action="${action}"]:not(:disabled)`)
+    || nav?.querySelector("button:not(:disabled)");
+  button?.focus({ preventScroll: true });
+}
+
+function resultPagination(position, pageCount) {
+  const nav = el("nav", {
+    class: "results-pagination",
+    dataset: { position },
+    "aria-label": t(position === "top" ? "列表上方分页" : "列表下方分页"),
+  });
+  const status = el("span", { class: "hint", role: "status",
+    text: t("第 {0} / {1} 页", resultPage + 1, pageCount) });
+  const changePage = (offset) => {
+    const top = nav.getBoundingClientRect().top;
+    resultPage += offset;
+    renderResults();
+    const replacement = $("results").querySelector(`.results-pagination[data-position="${position}"]`);
+    if (replacement) {
+      window.scrollBy({ top: replacement.getBoundingClientRect().top - top, behavior: "instant" });
+      focusPagination(position, offset < 0 ? "prev" : "next");
+    }
+  };
+  const previous = el("button", { class: "btn subtle small", type: "button", text: t("上一页"),
+    dataset: { pageAction: "prev" }, disabled: resultPage === 0, onclick: () => changePage(-1) });
+  const next = el("button", { class: "btn subtle small", type: "button", text: t("下一页"),
+    dataset: { pageAction: "next" }, disabled: resultPage + 1 >= pageCount, onclick: () => changePage(1) });
+  nav.append(previous, status, next);
+  return nav;
+}
+
 function rowsGroup(rows) {
   const pageCount = Math.ceil(rows.length / PAGE_SIZE);
   resultPage = Math.min(resultPage, pageCount - 1);
   const shown = rows.slice(resultPage * PAGE_SIZE, (resultPage + 1) * PAGE_SIZE);
   const wrap = document.createDocumentFragment();
+  if (pageCount > 1) wrap.append(resultPagination("top", pageCount));
   const list = el("ul", { class: "result-list", role: "list" });
-  render(list, html`${shown.map((row) => {
-    const citation = row.citation_count == null ? "" :
-      t("{0} 次被引", Number(row.citation_count).toLocaleString(locale()));
-    const metadata = [authorList(row), row.venue || siteLabel(row.site || ""), yearOf(row.date), citation]
-      .filter(Boolean).join(" · ");
-    return html`
+  render(list, html`${shown.map((row) => html`
       <li class="result-entry">
         <div class="result-paper">
           <h3><button type="button" class="result-paper-title">${row.title || t("（无标题）")}</button></h3>
-          ${metadata ? html`<p class="result-meta">${metadata}</p>` : null}
           ${row.abstract ? html`<p class="row-abstract">${row.abstract}</p>` : null}
         </div>
         <div class="result-paper-actions"></div>
-      </li>`;
-  })}`);
+      </li>`)}`);
   wrap.append(list);
 
   $$(".result-entry", list).forEach((entry, index) => {
     const row = shown[index];
     const key = rowKey(row);
     entry.dataset.paperKey = resultKey(row);
+    entry.querySelector(".result-paper h3").after(paperMetadata(row));
+    renderMath(entry.querySelector(".result-paper-title"));
+    const excerpt = entry.querySelector(".row-abstract");
+    if (excerpt) renderMath(excerpt);
     const actions = entry.querySelector(".result-paper-actions");
     entry.querySelector(".result-paper-title").addEventListener("click", () => openPaperDetail(row));
     const pdf = paperUrl(row.pdf_url);
@@ -504,37 +770,28 @@ function rowsGroup(rows) {
       onclick: async () => {
         if (pendingSaves.has(key)) return;
         pendingSaves.add(key);
+        const removing = isSaved(row);
+        if (removing && !await confirmDeletion(t("取消收藏这篇论文？"))) {
+          pendingSaves.delete(key);
+          renderResults({ live: true });
+          return;
+        }
         const button = actions.querySelector(".action-save");
         button.setAttribute("aria-disabled", "true");
-        const saved = await toggleSaved(row);
+        const ok = await (removing ? removeCollectionEntries("library", [key]) : saveEntry(row));
         pendingSaves.delete(key);
         renderResults({ live: true });
-        if (saved === null) {
+        if (!ok) {
           toast(t("收藏写入失败，请检查本机数据目录"), "err");
         }
       },
     }));
   });
 
-  const node = wrap;
   if (pageCount > 1) {
-    const nav = el("nav", { class: "paper-links", "aria-label": t("结果分页") });
-    for (const [offset, label] of [[-1, t("上一页")], [1, t("下一页")]]) {
-      const target = resultPage + offset;
-      const button = el("button", { class: "btn subtle small", text: label, onclick: () => {
-        resultPage = target;
-        renderResults();
-        const first = $("results").querySelector(".result-paper-title");
-        first?.focus({ preventScroll: true });
-        $("results").querySelector(".result-list")?.scrollIntoView({ block: "start" });
-      } });
-      button.disabled = target < 0 || target >= pageCount;
-      nav.append(button);
-    }
-    nav.append(el("span", { class: "hint", text: t("第 {0} / {1} 页", resultPage + 1, pageCount) }));
-    node.append(nav);
+    wrap.append(resultPagination("bottom", pageCount));
   }
-  return node;
+  return wrap;
 }
 
 export function downloadText(filename, body, type) {
@@ -604,19 +861,33 @@ function exportSearchRecord() {
     exportedAt: new Date().toISOString(),
     years: searchYears(),
     filters: { language: $("result-language").value, text: $("quick-filter").value,
-      openAccessOnly: $("only-oa").checked, order: resultSort },
+      openAccessOnly: $("only-oa").checked, order: $("result-sort").value,
+      sortDirection: $("result-sort-direction").dataset.direction, venue: $("result-venue").value,
+      type: $("result-type").value },
     sources: Object.fromEntries([...search.sources, ...search.browserSites].map(source => [
       source, { status: search.sourceStatus[source] || "unknown",
-        count: search.sourceCounts[source] ?? null, error: search.sourceErrors[source] ?? null },
+        count: search.sourceCounts[source] ?? null,
+        error: typeof search.sourceErrors[source] === "object" && search.sourceErrors[source]
+          ? logText(search.sourceErrors[source]) : search.sourceErrors[source] ?? null },
     ])),
     exportedCount: rows.length,
-    papers: rows.map(({ title, doi, date, site, url }) => ({ title, doi, year: yearOf(date), site, url })),
+    papers: rows.map(row => {
+      const { title, doi, date, site, url } = row;
+      return { title, doi, year: yearOf(date), site, url, journalImpactFactor: journalImpact(row) };
+    }),
   };
   downloadText(`${exportStem(search)}.search.json`, JSON.stringify(record, null, 2), "application/json");
 }
 
 export function wireResults(onYearChange) {
   fillYearOptions();
+  for (const kind of ["venue", "type"]) {
+    $(`${kind}-filter`).addEventListener("toggle", () => {
+      if (kind === "venue") $("venue-option-search").value = "";
+      syncFacet(kind);
+    });
+  }
+  $("venue-option-search").addEventListener("input", filterVenueOptions);
   $("results").addEventListener("pointerdown", (event) => {
     const control = event.target.closest(".result-entry button, .result-entry a");
     if (!event.isPrimary || event.button !== 0 || !control) return;
@@ -642,6 +913,15 @@ export function wireResults(onYearChange) {
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: "start" });
   });
+  $("back-to-search").addEventListener("click", (event) => {
+    event.preventDefault();
+    $("topic").focus({ preventScroll: true });
+    $("search-start").scrollIntoView({ block: "start" });
+  });
+  const searchVisibility = new IntersectionObserver(([entry]) => {
+    $("back-to-search").hidden = entry.isIntersecting;
+  });
+  searchVisibility.observe($("topic"));
   $("result-empty-action").addEventListener("click", (event) => {
     const operation = event.currentTarget.dataset.operation;
     if (operation === "language") {
@@ -655,8 +935,7 @@ export function wireResults(onYearChange) {
       $("topic").select();
     }
   });
-  $("result-sort").addEventListener("change", (event) => {
-    resultSort = event.currentTarget.value;
+  wireSortControl("result-sort", () => {
     resultPage = 0;
     renderResults();
   });
@@ -666,7 +945,7 @@ export function wireResults(onYearChange) {
     queueSearchViewSave();
   });
   for (const id of ["quick-filter", "only-oa", "result-language",
-                    "result-year-from", "result-year-to"]) {
+                    "result-year-from", "result-year-to", "result-venue", "result-type"]) {
     $(id).addEventListener(id === "quick-filter" ? "input" : "change", () => {
       resultPage = 0;
       renderResults();

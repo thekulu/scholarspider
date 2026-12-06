@@ -1,32 +1,10 @@
-"""Local stand-ins for the three credential-gated sites.
-
-WoS and Scopus need an institutional subscription, and Semantic Scholar
-answers 429 without a key.  With no entitlement on this machine there is no way
-to answer "would the crawling code work if the credentials were there?" against
-the real services -- so these fixtures answer it locally: a real HTTP server
-serving real HTML and real JSON, reached through the same code path a real run
-uses.
-
-What a green run here does and does not prove
----------------------------------------------
-It proves the API-key header, the login gate, the result-link readiness test,
-the JSON-LD extraction, the citation parsing and the PDF download wiring all do
-the right thing against a page shaped like the real one.
-
-It does **not** prove the real sites are reachable, that today's markup still
-matches the selectors, or that any particular account has access.  A fixture
-that agrees with the parser is evidence about the parser, not about the site.
-
-The session sites are driven by a cookie on purpose: that is the mechanism the
-real thing uses, and it lets one test cover "no cookie -> login page" and
-"cookie present -> result page" without going near a real credential.
-"""
+"""Local browser fixtures for institutional login and search results."""
 from __future__ import annotations
 
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 # A tiny but structurally real PDF.  ``download_pdf`` only insists the bytes
 # start with ``%PDF``, so this is enough to exercise the write-and-name path.
@@ -43,7 +21,6 @@ SCOPUS_RECORD = "/scopus/record/display.uri?eid=2-s2.0-0000000001"
 
 WOS_TITLE = "Deep learning for remote sensing"
 SCOPUS_TITLE = "A survey of graph neural networks"
-S2_TITLE = "Attention is all you need"
 
 SESSION_COOKIE = "fake_session=ok"
 
@@ -149,7 +126,6 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.requests.append({
             "path": self.path,
             "cookie": self.headers.get("Cookie") or "",
-            "api_key": self.headers.get("x-api-key") or "",
             "user_agent": self.headers.get("User-Agent") or "",
         })
 
@@ -175,26 +151,6 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._record()
         route = urlparse(self.path).path
-        query = parse_qs(urlparse(self.path).query)
-
-        if route == "/s2/graph/v1/paper/search":
-            # An API key is optional in reality; when one is sent the fixture
-            # echoes back what it saw so a test can assert on the header.
-            limit = int((query.get("limit") or ["1"])[0])
-            data = [{
-                "title": f"{S2_TITLE} {index + 1}" if limit > 1 else S2_TITLE,
-                "url": f"https://www.semanticscholar.org/paper/{index}",
-                "authors": [{"name": "Vaswani, Ashish"}],
-                "year": 2017,
-                "abstract": "The dominant sequence transduction models.",
-                "citationCount": 100000 + index,
-                "venue": "NeurIPS",
-                "openAccessPdf": {"url": f"https://example.test/s2-{index}.pdf"},
-            } for index in range(limit)]
-            self._send(json.dumps({"total": len(data), "data": data}),
-                       ctype="application/json")
-            return
-
         if route == "/wos/woscc/basic-search":
             if not self._signed_in():
                 self._redirect("/wos/login")
@@ -244,12 +200,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class FakeSites:
-    """A running fixture server.  Use as a context manager.
-
-    ``base`` is the root URL; ``server.requests`` lists every request seen, so
-    a test can assert on the ``x-api-key`` header the client actually sent
-    rather than on the client's own report of it.
-    """
+    """A running fixture server. Use as a context manager."""
 
     def __init__(self):
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
@@ -265,11 +216,6 @@ class FakeSites:
     @property
     def requests(self) -> list[dict]:
         return self._httpd.requests
-
-    def api_key_headers(self) -> list[str]:
-        """Every ``x-api-key`` value the server was sent, in order."""
-        return [item["api_key"] for item in self.requests
-                if item["path"].startswith("/s2/")]
 
     def url(self, path: str) -> str:
         return self.base + path

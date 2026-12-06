@@ -10,6 +10,7 @@ import os
 import re
 import time
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urljoin, urlparse
 
 from web.localization import print_message
@@ -503,7 +504,20 @@ def dismiss_download_bar(driver) -> bool:
     return sent
 
 
-def download_pdf(row: dict, output: Path, session, timeout: int = 30):
+_ARXIV_PDF_LOCK = Lock()
+_ARXIV_PDF_NEXT = 0.0
+
+
+def _request_arxiv_pdf(session, url: str, timeout: int):
+    global _ARXIV_PDF_NEXT
+    with _ARXIV_PDF_LOCK:
+        time.sleep(max(0.0, _ARXIV_PDF_NEXT - time.monotonic()))
+        _ARXIV_PDF_NEXT = time.monotonic() + 15
+        return session.get(url, timeout=timeout, stream=True, allow_redirects=False,
+                           headers={"User-Agent": "ScholarSpider/1.0"})
+
+
+def download_pdf(row: dict, output: Path, session, timeout: int = 30, *, public_only: bool = False):
     if not session or not row.get("pdf_url"):
         return row
     existing = already_downloaded(output, row["title"])
@@ -514,6 +528,13 @@ def download_pdf(row: dict, output: Path, session, timeout: int = 30):
         row["pdf_path"], row["status"] = str(existing), "already_downloaded"
         LOG.info("跳过已下载论文: %s", row["title"])
         return row
+    if public_only:
+        url = urlparse(row["pdf_url"])
+        if (url.scheme not in {"http", "https"} or url.netloc.lower() not in {"arxiv.org", "export.arxiv.org"}
+                or not re.fullmatch(r"/pdf/(?:[a-zA-Z][a-zA-Z.-]*/)?\d{4,7}(?:\.\d{4,5})?(?:v\d+)?(?:\.pdf)?", url.path)):
+            row["status"] = "link_only"
+            return row
+        pdf_url = url._replace(scheme="https", path=url.path.removesuffix(".pdf"), query="", fragment="").geturl()
     if not _claim_title(row["title"]):
         # Another site in this run is already fetching this paper.  Leaving the
         # status at "found" is honest: this caller did not fetch it, and the
@@ -522,7 +543,12 @@ def download_pdf(row: dict, output: Path, session, timeout: int = 30):
         return row
     try:
         LOG.info("开始请求 PDF 文件: %s", row["title"])
-        response = session.get(row["pdf_url"], timeout=timeout, stream=True, headers={"User-Agent": "Mozilla/5.0"})
+        response = (_request_arxiv_pdf(session, pdf_url, timeout) if public_only else
+                    session.get(row["pdf_url"], timeout=timeout, stream=True, headers={"User-Agent": "Mozilla/5.0"}))
+        if public_only and 300 <= response.status_code < 400:
+            response.close()
+            row["status"] = "link_only"
+            return row
         if response.status_code >= 400:
             # Record why.  results.jsonl is written before any download runs, so
             # leaving the status at "found" makes a failed run indistinguishable
@@ -943,18 +969,34 @@ def wait_for_browser_pdf(driver, output: Path, title: str, before: set[Path],
     for exactly those, having obtained the URL from the page itself.
     """
     refused: set[Path] = set()
+    previous: dict[Path, tuple[int, int]] = {}
+    pdf_progress = False
 
     def find_finished_pdf(_driver):
+        nonlocal previous, pdf_progress
+        pdf_progress = False
         candidates = [path for path in output.glob("*.pdf") if path not in before]
         valid = []
+        current: dict[Path, tuple[int, int]] = {}
         for path in candidates:
             try:
-                if path.stat().st_size >= 5:
-                    with path.open("rb") as handle:
-                        if handle.read(5) == b"%PDF-":
-                            valid.append(path)
+                info = path.stat()
+                if info.st_size < 5:
+                    continue
+                with path.open("rb") as handle:
+                    if handle.read(5) != b"%PDF-":
+                        continue
+                stamp = (info.st_size, info.st_mtime_ns)
+                current[path] = stamp
+                # Edge can expose the final name before it releases the file.
+                if previous.get(path) == stamp:
+                    valid.append(path)
+                elif (previous.get(path, (0, 0))[0] != info.st_size
+                      and (not match_name or _download_name_matches(path, title))):
+                    pdf_progress = True
             except OSError:
                 continue
+        previous = current
         if valid:
             # Only this paper's file counts: the previous paper's download can
             # land in the same folder after its tab was closed, and taking it
@@ -966,7 +1008,7 @@ def wait_for_browser_pdf(driver, output: Path, title: str, before: set[Path],
                     refused.add(path)
                     LOG.warning("忽略文件名对不上本篇的 PDF: %s（在等: %s）", path.name, title)
             if mine:
-                source = max(mine, key=lambda path: path.stat().st_mtime)
+                source = max(mine, key=lambda path: current[path][1])
                 target = output / f"{safe_name(title)}.pdf"
                 if source != target:
                     if target.exists():
@@ -1018,6 +1060,8 @@ def wait_for_browser_pdf(driver, output: Path, title: str, before: set[Path],
             return result
         size = partial_size()
         now = time.monotonic()
+        if pdf_progress:
+            deadline = now + timeout
         if size and size != last_size:
             if not started:
                 started = True

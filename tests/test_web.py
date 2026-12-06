@@ -21,6 +21,7 @@ import threading
 import unittest
 import urllib.parse
 import urllib.request
+from datetime import date
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -332,7 +333,8 @@ class TopicSearchTests(unittest.TestCase):
         with mock.patch.object(web, "_openalex_page", side_effect=[([first], True), TimeoutError("later page")]):
             result = web.topic_search("relevant study", ["openalex"])
         self.assertEqual([row["doi"] for row in result["rows"]], [first["doi"]])
-        self.assertEqual(result["source_errors"], {"openalex": "later page"})
+        self.assertEqual(result["source_status"], {"openalex": "partial"})
+        self.assertIn("timed out", result["source_errors_en"]["openalex"])
 
     def test_misspelled_citation_prefers_the_study_to_a_reply_or_replication(self):
         query = "minimun wages employement Card Krueger 1994"
@@ -451,6 +453,28 @@ class TopicSearchTests(unittest.TestCase):
                 result = web.topic_search("Paper", ["openalex"], openalex_page=page)
             self.assertIsNone(result["next_page"])
 
+    def test_source_budget_keeps_completed_openalex_pages(self):
+        now = 0.0
+
+        def source_read(_request, timeout, _check_cancelled):
+            nonlocal now
+            if not now:
+                self.assertEqual(timeout, 12)
+                now = 35
+                return json.dumps({"results": [{"title": f"Paper {i}"} for i in range(200)]}).encode()
+            self.assertEqual(timeout, 5)
+            now += timeout
+            raise TimeoutError("Later page did not finish")
+
+        with mock.patch.object(web.time, "monotonic", side_effect=lambda: now), mock.patch.object(
+            web, "read_response", side_effect=source_read,
+        ) as read:
+            result = web.topic_search("Paper", ["openalex"])
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(len(result["rows"]), 200)
+        self.assertEqual(result["source_status"], {"openalex": "partial"})
+        self.assertIn("timed out", result["source_errors_en"]["openalex"])
+
     def test_broad_query_adds_core_concept_candidates_on_second_openalex_page(self):
         first = {"title": "Grassland biodiversity productivity", "source_rank": 0}
         second = {"title": "Plant Diversity and Productivity Experiments in European Grasslands",
@@ -488,9 +512,20 @@ class TopicSearchTests(unittest.TestCase):
         with mock.patch.object(web, "_crossref_rows", side_effect=[[first], [wanted, noise]]) as fetch:
             rows = web.topic_search("医学影像分割", ["crossref"])["rows"]
         self.assertEqual(fetch.call_args_list, [
-            mock.call("医学影像分割"), mock.call("医学图像分割", ("", ""), title_lookup=True),
+            mock.call("医学影像分割", ("", ""), title_lookup=True),
+            mock.call("医学图像分割", ("", ""), title_lookup=True),
         ])
-        self.assertEqual([row["doi"] for row in rows], [wanted["doi"], first["doi"]])
+        self.assertEqual([row["doi"] for row in rows], [wanted["doi"]])
+
+    def test_crossref_chinese_title_lookup_falls_back_to_bibliographic_search(self):
+        years = ("2022", "2025")
+        row = {"title": "翻译策略", "abstract": "文化传播与翻译学"}
+        with mock.patch.object(web, "_crossref_rows", side_effect=[[], [row]]) as fetch:
+            self.assertEqual(web._crossref_search("文化传播与翻译学", years), [row])
+        self.assertEqual(fetch.call_args_list, [
+            mock.call("文化传播与翻译学", years, title_lookup=True),
+            mock.call("文化传播与翻译学", years),
+        ])
 
     def test_date_filters_are_sent_to_openalex_and_crossref_before_pagination(self):
         years = ("2023", "2023")
@@ -511,6 +546,17 @@ class TopicSearchTests(unittest.TestCase):
                 "venue": "某某新闻", "citation_count": 0, "doi": ""}
         self.assertGreater(web._relevance_score("大语言模型", academic),
                            web._relevance_score("大语言模型", news))
+
+    def test_trial_query_prefers_primary_report_over_pooled_outcomes(self):
+        query = "treatment obesity randomized trial ABC 1"
+        primary = {"title": "Treatment in Adults with Obesity", "citation_count": 5000,
+                   "source_rank": 215, "doi": "10.1234/trial"}
+        pooled = {"title": "Treatment in adults with obesity: Patient-reported outcomes in ABC 1–4 trials",
+                  "abstract": "The randomized trial ABC 1 enrolled adults with obesity.",
+                  "citation_count": 60, "source_rank": 5, "doi": "10.1234/pooled"}
+        self.assertGreater(web._relevance_score(query, primary), web._relevance_score(query, pooled))
+        self.assertGreater(web._relevance_score("patient-reported outcomes ABC 1", pooled),
+                           web._relevance_score("patient-reported outcomes ABC 1", primary))
 
     def _openalex(self):
         return {"results": [
@@ -589,13 +635,18 @@ class TopicSearchTests(unittest.TestCase):
                 "topic", sources=["openalex", "crossref"])
         self.assertEqual(len(result["rows"]), 2)
 
-    def test_both_sources_down_is_an_error_not_an_empty_list(self):
-        with mock.patch.object(
-                web, "_http_json", side_effect=OSError("down")), \
-                mock.patch("urllib.request.urlopen", side_effect=OSError("down")):
-            with self.assertRaises(web.TopicSearchError):
-                web.topic_search(
-                    "topic", sources=["openalex", "crossref"])
+    def test_both_sources_down_preserves_each_outcome(self):
+        def response(url, **_):
+            if "openalex.org" in url:
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+            raise urllib.error.URLError(TimeoutError())
+
+        with mock.patch.object(web, "_http_json", side_effect=response), mock.patch.object(web, "_topic_pause"):
+            result = web.topic_search("topic", sources=["openalex", "crossref"])
+        self.assertEqual(result["rows"], [])
+        self.assertEqual(result["source_status"], {"openalex": "failed", "crossref": "failed"})
+        self.assertIn("HTTP 429", result["source_errors_en"]["openalex"])
+        self.assertIn("timed out", result["source_errors_en"]["crossref"])
 
 
 class SuggestTests(unittest.TestCase):
@@ -617,6 +668,33 @@ class SuggestTests(unittest.TestCase):
 
 
 class MoreSourceTests(unittest.TestCase):
+    def test_provider_releases_slot_when_body_exceeds_the_source_budget(self):
+        from web import provider_limits
+
+        url = "https://api.crossref.org/works"
+        provider = provider_limits._Provider(threading.BoundedSemaphore(1))
+        read_count = 0
+
+        def check_budget():
+            if read_count:
+                raise TimeoutError("Source search timed out")
+
+        def read_chunk(_size):
+            nonlocal read_count
+            read_count += 1
+            return b"incomplete response"
+
+        with mock.patch.dict(provider_limits._PROVIDERS, {"api.crossref.org": provider}), mock.patch(
+            "urllib.request.urlopen",
+        ) as fetch:
+            response = fetch.return_value.__enter__.return_value
+            response.read1.side_effect = read_chunk
+            with self.assertRaises(TimeoutError):
+                provider_limits.read_response(urllib.request.Request(url), 5, check_budget)
+        self.assertEqual(read_count, 1)
+        self.assertTrue(provider.slots.acquire(blocking=False))
+        provider.slots.release()
+
     def test_provider_cooldown_blocks_other_crossref_calls(self):
         import urllib.request
 
@@ -640,6 +718,7 @@ class MoreSourceTests(unittest.TestCase):
             {"title": "An ICLR poster", "venue": "ICLR 2025 poster"},
             {"title": "A NeurIPS oral presentation", "venue": "NeurIPS 2025 Oral"},
             {"title": "An ICLR workshop paper", "venue": "ICLR 2025 Workshop"},
+            {"title": "An ICLR undecided submission", "venue": "ICLR"},
             {"title": "A NeurIPS submission", "venue": "NeurIPS 2025 Submitted"},
             {"title": "A CoRR paper", "venue": "CoRR 2025"},
         ]
@@ -647,7 +726,7 @@ class MoreSourceTests(unittest.TestCase):
             with (
                 self.subTest(venue=venue),
                 mock.patch.object(web, "_http_json", return_value={"message": {"items": []}}),
-                mock.patch.object(web, "_openreview_rows", side_effect=lambda *args: [dict(row) for row in notes]),
+                mock.patch.object(web, "_openreview_rows", side_effect=lambda query: [dict(row) for row in notes]),
             ):
                 row, = web.topic_search("representations", [f"venue:{venue}"])["rows"]
                 self.assertEqual((row["title"], row["site"]), (expected, f"venue:{venue}"))
@@ -755,10 +834,12 @@ class MoreSourceTests(unittest.TestCase):
             "title": "A biomedical paper", "pubYear": "2024", "citedByCount": 3,
             "authorString": "A. Author, B. Author.", "abstractText": "Abstract.",
             "doi": "10.1/abc", "pmcid": "PMC123", "pmid": "999", "source": "MED",
+            "isOpenAccess": "Y", "hasPDF": "Y",
             "fullTextUrlList": {"fullTextUrl": []},
         }]}}
-        with mock.patch.object(web, "_http_json", return_value=payload):
+        with mock.patch.object(web, "_http_json", return_value=payload) as fetch:
             rows = web._europepmc_rows("cancer")
+        self.assertIn("pageSize=100&", fetch.call_args.args[0])
         self.assertEqual(rows[0]["pdf_url"],
                          "https://europepmc.org/articles/PMC123?pdf=render")
         self.assertEqual(rows[0]["doi"], "https://doi.org/10.1/abc")
@@ -805,21 +886,6 @@ class MoreSourceTests(unittest.TestCase):
         self.assertEqual(rows[0]["authors"], "A, B")
         self.assertEqual(rows[0]["abstract"], "Abstract.")
 
-    def test_semantic_scholar_uses_open_access_pdf(self):
-        payload = {"data": [{
-            "title": "A paper", "year": 2023, "citationCount": 7,
-            "externalIds": {"DOI": "10.1/x"},
-            "openAccessPdf": {"url": "https://x.pdf"},
-            "abstract": "Abstract.", "url": "https://s2/x",
-            "authors": [{"name": "A"}, {"name": "B"}],
-        }]}
-        with mock.patch.object(web, "_http_json", return_value=payload):
-            rows = web._semantic_scholar_rows("x")
-        self.assertEqual(rows[0]["pdf_url"], "https://x.pdf")
-        self.assertEqual(rows[0]["citation_count"], 7)
-        self.assertEqual(rows[0]["authors"], "A, B")
-
-
 class FulltextTests(unittest.TestCase):
     def test_download_links_collects_pdf_and_doi(self):
         work = {
@@ -843,10 +909,41 @@ class FulltextTests(unittest.TestCase):
     def test_europepmc_doi_fallback_finds_pmcid(self):
         payload = {"resultList": {"result": [{
             "pmcid": "PMC999", "fullTextUrlList": {"fullTextUrl": []},
+            "isOpenAccess": "Y", "hasPDF": "Y", "doi": "10.1/x",
         }]}}
         with mock.patch.object(web, "_http_json", return_value=payload):
             url = web._europepmc_doi_pdf("10.1/x")
         self.assertEqual(url, "https://europepmc.org/articles/PMC999?pdf=render")
+
+    def test_europepmc_does_not_offer_a_subscription_pdf(self):
+        payload = {"resultList": {"result": [{
+            "title": "Subscription paper", "doi": "10.1/x", "pmcid": "PMC999",
+            "isOpenAccess": "N", "hasPDF": "Y", "fullTextUrlList": {"fullTextUrl": [{
+                "documentStyle": "pdf", "availability": "Subscription required",
+                "url": "https://example.test/subscription.pdf",
+            }]},
+        }]}}
+        with mock.patch.object(web, "_http_json", return_value=payload):
+            self.assertEqual(web._europepmc_rows("subscription")[0]["pdf_url"], "")
+            self.assertEqual(web._europepmc_doi_pdf("10.1/x"), "")
+
+    def test_europepmc_timeout_falls_back_to_lightweight_metadata(self):
+        payload = {"resultList": {"result": [{"title": "A paper", "doi": "10.1/x"}]}}
+        with mock.patch.object(web, "_http_json", side_effect=[TimeoutError(), payload]) as fetch:
+            rows = web._europepmc_rows("topic")
+        detailed, lightweight = fetch.call_args_list
+        self.assertIn("resultType=core", detailed.args[0])
+        self.assertEqual(detailed.kwargs["timeout"], 40)
+        self.assertIn("resultType=lite", lightweight.args[0])
+        self.assertEqual(lightweight.kwargs["timeout"], 10)
+        self.assertEqual(rows[0]["doi"], "https://doi.org/10.1/x")
+
+    def test_europepmc_does_not_repeat_both_requests_after_timeout(self):
+        with mock.patch.object(web, "_http_json", side_effect=TimeoutError) as fetch:
+            data = web.topic_search("cancer", ["europepmc"])
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(data["source_status"]["europepmc"], "failed")
+        self.assertIn("timed out", data["source_errors_en"]["europepmc"].lower())
 
     def test_doi_lookup_returns_the_primary_pdf(self):
         with mock.patch.object(web, "_http_json", return_value={
@@ -1224,13 +1321,18 @@ class HttpTests(unittest.TestCase):
             return response.status, response.read()
 
 
-    def test_the_site_list_includes_browser_search_sources(self):
+    def test_the_site_list_excludes_retired_browser_sources(self):
         status, body = self._get("/api/sites")
         self.assertEqual(status, 200)
         payload = json.loads(body)
-        self.assertTrue(web.BROWSER_SEARCH_SITES.issubset(
+        self.assertTrue(web.BROWSER_SEARCH_SITES.isdisjoint(
             {site["name"] for site in payload["sites"]}))
         self.assertIn("access_labels", payload)
+
+    def test_topic_search_rejects_semantic_scholar(self):
+        with self.assertRaises(HTTPError) as caught:
+            self._post("/api/topic", {"topic": "paper", "sources": ["semantic-scholar"]})
+        self.assertEqual(caught.exception.code, 400)
 
     def test_every_site_name_is_distinct(self):
         payload = json.loads(self._get("/api/sites")[1])
@@ -1241,6 +1343,18 @@ class HttpTests(unittest.TestCase):
         status, body = self._get("/")
         self.assertEqual(status, 200)
         self.assertIn("ScholarSpider".encode("utf-8"), body)
+
+    def test_the_page_and_search_api_share_the_startup_year(self):
+        year = date.today().year
+        self.assertIn(f'data-search-years="1900:{year}"'.encode("ascii"), self._get("/")[1])
+        with mock.patch.object(web, "topic_search", return_value={"rows": []}) as search:
+            status, _ = self._post("/api/topic", {"topic": "paper", "year_to": str(year)})
+            self.assertEqual(status, 200)
+            search.assert_called_once_with("paper", None, years=("", str(year)))
+            with self.assertRaises(HTTPError) as caught:
+                self._post("/api/topic", {"topic": "paper", "year_to": str(year + 1)})
+            self.assertEqual(caught.exception.code, 400)
+            self.assertEqual(search.call_count, 1)
 
     def test_the_stylesheet_and_script_are_served(self):
         for path in ("/style.css", "/js/main.js"):
@@ -1448,30 +1562,13 @@ class HttpRouteTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, code)
         return json.loads(caught.exception.read())
 
-    # -- POST /api/run: the argv it builds ---------------------------------
-
-    def test_browser_search_launches_the_cli_with_safe_metadata_defaults(self):
-        job = web.Job("job-id", "run", [], self.run_dir)
-        with mock.patch.object(web, "_launch", return_value=job) as launch:
-            status, data = self._post("/api/run", {
-                "keywords": ["--help", "医学影像分割"], "sites": ["cnki", "wanfang", "cnki"],
-                "limit": 5, "output": "ignored", "no_pdf": False,
-            })
-        self.assertEqual((status, data["job"]["id"]), (202, "job-id"))
-        kind, argv, output, _ = launch.call_args.args
-        self.assertEqual(kind, "run")
-        self.assertEqual(argv[:2], ["--keyword=--help", "--keyword=医学影像分割"])
-        self.assertEqual(argv[argv.index("--sites") + 1], "cnki,wanfang")
-        self.assertEqual(argv[argv.index("--workers") + 1], "1")
-        self.assertIn("--no-pdf", argv)
-        self.assertEqual(output.parent, web.DEFAULT_RUNS_DIR)
-
-    def test_browser_search_rejects_unknown_sources_and_parallel_jobs(self):
-        data = {"keywords": ["医学影像分割"], "sites": ["arxiv"]}
-        self._refused("POST", "/api/run", data)
-        data["sites"] = ["cnki"]
-        with mock.patch.object(web, "_current_job", return_value=object()):
-            self._refused("POST", "/api/run", data, code=409)
+    def test_retired_browser_search_route_does_not_launch_any_process(self):
+        with mock.patch.object(web, "_launch") as launch:
+            data = self._refused("POST", "/api/run", {
+                "keywords": ["医学影像分割"], "sites": ["cnki", "wanfang", "cqvip"],
+            }, code=410)
+        self.assertIn("Automated searches", data["error_en"])
+        launch.assert_not_called()
 
     def test_topic_search_returns_metadata_rows_without_a_job(self):
         with mock.patch.object(
@@ -1530,6 +1627,160 @@ class HttpRouteTests(unittest.TestCase):
             self._refused("POST", "/api/collections", {"backup": invalid})
             self.assertEqual(json.loads(self._get("/api/collections")[1]), restored)
 
+    def test_web_and_terminal_share_library_groups_and_strategies(self):
+        saved = {"key": "title:paper", "row": {"title": "Paper"}, "note": "keep", "tags": ["old"]}
+        search = {"key": "history:topic", "query": "Topic", "sources": ["crossref"],
+                  "years": ["2020", "2023"]}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"):
+            for collection, entry in (("library", saved), ("searches", search)):
+                self.assertEqual(self._post("/api/collections", {
+                    "collection": collection, "mode": "save", "entries": [entry],
+                })[0], 200)
+            self.assertEqual(spider.main(["library", "--organize", "1", "--group", "Reading",
+                                          "--add-tag", "methods", "--remove-tag", "old"]), 0)
+            self.assertEqual(spider.main(["strategy", "My topic", "--from-history", "1"]), 0)
+            data = json.loads(self._get("/api/collections")[1])
+            self.assertEqual(data["library"], [{**saved, "group": "Reading", "tags": ["methods"]}])
+            self.assertEqual(data["strategies"][0]["query"], "Topic")
+            self.assertEqual(self._post("/api/collections", {"backup": {"version": 1, **data}})[1], data)
+            with mock.patch.object(web, "topic_search", return_value={"rows": [], "source_errors": {}}) as fetch:
+                self.assertEqual(spider.main(["strategy", "my topic"]), 0)
+            fetch.assert_called_once_with("Topic", ["crossref"], years=("2020", "2023"))
+
+    def test_web_and_terminal_share_undo_batches(self):
+        saved = {"key": "title:saved", "row": {"title": "Saved"}, "note": "original",
+                 "tags": ["methods"]}
+        newest = {**saved, "note": "edited after deletion"}
+        search = {"key": "history:study", "query": "Study", "sources": ["crossref"],
+                  "years": ["2020", "2023"]}
+        legacy = {**search, "key": "legacy:study", "query": " study "}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"):
+            def post(name, mode, entries=()):
+                return self._post("/api/collections", {
+                    "collection": name, "mode": mode, "entries": list(entries),
+                })[1]
+
+            post("library", "save", [saved])
+            self.assertEqual(spider.main(["library", "--delete", "1", "--yes"]), 0)
+            data = json.loads(self._get("/api/collections")[1])
+            self.assertEqual(data["library"], [])
+            deletion = data["latestDeletion"]["library"]
+            self.assertEqual(deletion["count"], 1)
+            self.assertEqual(post("library", "undo", [{"key": deletion["id"]}])["library"], [saved])
+
+            older = post("library", "clear")["latestDeletion"]["library"]
+            post("library", "save", [newest])
+            newer = post("library", "clear")["latestDeletion"]["library"]
+            with self.assertRaises(HTTPError) as stale:
+                post("library", "undo", [{"key": older["id"]}])
+            self.assertEqual(stale.exception.code, 409)
+            self.assertEqual(spider.main(["library", "--undo"]), 0)
+            self.assertNotEqual(older["id"], newer["id"])
+            self.assertEqual(spider.main(["library", "--undo"]), 0)
+            self.assertEqual(json.loads(self._get("/api/collections")[1])["library"], [newest])
+
+            post("searches", "save", [search, legacy])
+            self.assertEqual(spider.main(["history", "--delete", "1", "--yes"]), 0)
+            data = json.loads(self._get("/api/collections")[1])
+            self.assertEqual(data["searches"], [])
+            deletion = data["latestDeletion"]["searches"]
+            self.assertEqual(deletion["count"], 2)
+            self.assertEqual(post("searches", "undo", [{"key": deletion["id"]}])["searches"],
+                             [search, legacy])
+
+    def test_terminal_confirms_and_deletes_multiple_items_in_the_web_library(self):
+        entries = [{"key": f"title:paper{n}", "row": {"title": f"Paper {n}"}} for n in range(3)]
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"):
+            self.assertEqual(self._post("/api/collections", {
+                "collection": "library", "mode": "save", "entries": entries,
+            })[0], 200)
+            with mock.patch("sys.stdin", io.StringIO("\n")):
+                self.assertEqual(spider.main(["library", "--delete", "1", "3"]), 0)
+            self.assertEqual(json.loads(self._get("/api/collections")[1])["library"], entries)
+            with mock.patch("sys.stdin", io.StringIO("y\n")):
+                self.assertEqual(spider.main(["library", "--delete", "1", "3"]), 0)
+            self.assertEqual(json.loads(self._get("/api/collections")[1])["library"], entries[1:2])
+            self.assertEqual(spider.main(["library", "--clear", "--yes"]), 0)
+            self.assertEqual(json.loads(self._get("/api/collections")[1])["library"], [])
+
+    def test_terminal_filters_sorts_and_exports_all_visible_results(self):
+        rows = [
+            {"title": "No JIF", "type": "journal-article", "venue": "Other Journal"},
+            {"title": "Nature paper", "type": "article", "venue": "Nature",
+             "doi": "https://doi.org/10.1234/nature", "authors": "Doe, Jane; Smith, John"},
+            {"title": "Geoscience paper", "type": "journal-article", "venue": "Nature Geoscience"},
+            {"title": "预印本", "type": "posted-content", "venue": "Nature", "language": "zho"},
+            {"title": "No PDF", "type": "article", "venue": "Nature"},
+            {"title": "JAMA item", "type": "article", "venue": "JAMA", "language": "en"},
+        ]
+        for row in rows:
+            row.update(abstract="A test of causal models", date="2024-05-01",
+                       pdf_url="https://example.org/paper.pdf" if row["title"] not in {"No PDF", "JAMA item"} else "")
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"), mock.patch.object(
+                web, "topic_search", return_value={"rows": rows, "source_errors": {}}):
+            destination = Path(directory) / "papers.ris"
+            args = ["search", "causal models", "--json", "--filter", "CAUSAL MODELS",
+                    "--language", "en", "--type", "journal-article", "--pdf", "--sort", "jif"]
+            for direction, titles in (("asc", ["Geoscience paper", "Nature paper", "No JIF"]),
+                                      ("desc", ["Nature paper", "Geoscience paper", "No JIF"])):
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                    self.assertEqual(spider.main([*args, "--direction", direction]), 0)
+                self.assertEqual([row["title"] for row in json.loads(output.getvalue())["rows"]], titles)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(spider.main([*args, "--limit", "1", "--ris", str(destination)]), 0)
+            self.assertEqual(json.loads(output.getvalue())["total"], 3)
+            exported = destination.read_text(encoding="utf-8")
+            self.assertEqual(re.findall(r"^TI  - (.*)$", exported, flags=re.M),
+                             ["Nature paper", "Geoscience paper", "No JIF"])
+            self.assertIn("DO  - 10.1234/nature\n", exported)
+            self.assertIn("AU  - Doe, Jane\nAU  - Smith, John\n", exported)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(spider.main([*args, "--venue", "Nature Geoscience"]), 0)
+            self.assertEqual([row["title"] for row in json.loads(output.getvalue())["rows"]],
+                             ["Geoscience paper"])
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(spider.main(["search", "causal models", "--json", "--venue",
+                                              "JAMA (Journal of the American Medical Association)"]), 0)
+            self.assertEqual([row["title"] for row in json.loads(output.getvalue())["rows"]], ["JAMA item"])
+
+    def test_terminal_backup_restores_web_entries_and_recovers_damaged_data(self):
+        library = [{"key": "title:paper", "row": {"title": "Paper"}, "group": "Study", "tags": ["methods"]}]
+        searches = [{"key": "history:topic", "query": "Topic", "sources": ["crossref"]}]
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"):
+            files = Path(directory)
+            backup = files / "backup.json"
+            self.assertEqual(self._post("/api/collections", {
+                "backup": {"version": 1, "library": library, "searches": searches},
+            })[0], 200)
+            self.assertEqual(spider.main(["library", "--backup", str(backup)]), 0)
+            self.assertEqual(json.loads(backup.read_text(encoding="utf-8")),
+                             {"version": 1, "library": library, "searches": searches})
+            (files / "collections.json").write_bytes(b"{")
+            self.assertEqual(spider.main(["library", "--restore", str(backup)]), 0)
+            self.assertEqual(json.loads(self._get("/api/collections")[1]), {"library": library, "searches": searches})
+            preserved, = files.glob("collections.damaged-*.json")
+            self.assertEqual(preserved.read_bytes(), b"{")
+
+    def test_terminal_subject_and_language_follow_browser_defaults(self):
+        from web.source_catalog import API_PRESETS, PACK_VENUES
+
+        data = {"rows": [{"title": "English paper"}, {"title": "中文论文"}], "source_errors": {}}
+        expected = [*API_PRESETS["medicine"], *PACK_VENUES["medicine"]]
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                web, "DEFAULT_RUNS_DIR", Path(directory) / "runs"), mock.patch.object(
+                    web, "topic_search", return_value=data) as fetch, mock.patch.dict(
+                    "os.environ", {"SCHOLARSPIDER_LANG": "en"}), mock.patch(
+                    "sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(spider.main(["search", "topic", "--subject", "medicine"]), 0)
+            fetch.assert_called_once_with("topic", expected)
+            self.assertIn("English paper", output.getvalue())
+            self.assertNotIn("中文论文", output.getvalue())
+
     def test_terminal_replays_web_history_with_saved_sources_and_years(self):
         from web import search_cli
 
@@ -1581,29 +1832,20 @@ class HttpRouteTests(unittest.TestCase):
             self.assertEqual(spider.main(["history"]), 0)
             self.assertIn("Web query", terminal.getvalue())
 
-    def test_terminal_history_replay_reads_individual_browser_source_outcomes(self):
+    def test_terminal_history_replays_retired_sources_through_public_apis(self):
         from web import search_cli
 
         entry = {"key": "history:研究", "query": "研究", "sources": [],
                  "years": ["", ""], "browserSites": ["cnki", "wanfang"]}
 
-        def browser_run(command, *, check):
-            output = Path(command[command.index("--output") + 1])
-            (output / "run-summary.json").write_text(json.dumps({"outcomes": [
-                {"site": "wanfang", "query": "研究", "count": None, "error": "Fixture timeout"},
-                {"site": "cnki", "query": "研究", "count": 0, "error": ""},
-            ]}), encoding="utf-8")
-            return subprocess.CompletedProcess(command, 0)
-
         with mock.patch.dict("os.environ", {"SCHOLARSPIDER_LANG": "en"}), mock.patch.object(
                 search_cli, "_history", return_value=[entry]), mock.patch.object(
                 search_cli, "update_collections"), mock.patch.object(
-                subprocess, "run", side_effect=browser_run), mock.patch(
+                web, "topic_search", return_value={"rows": [], "source_errors": {}}) as search, mock.patch(
                 "sys.stdout", new_callable=io.StringIO) as output:
-            self.assertEqual(search_cli.main(["history", "--rerun", "1"]), 1)
-        self.assertIn("Source wanfang failed", output.getvalue())
-        self.assertIn("Source cnki completed with no matches", output.getvalue())
-        self.assertIn("Search incomplete", output.getvalue())
+            self.assertEqual(search_cli.main(["history", "--rerun", "1"]), 0)
+        search.assert_called_once_with("研究", ["openalex", "crossref"])
+        self.assertIn("Searching public academic APIs", output.getvalue())
 
     def test_terminal_search_applies_year_range_and_reports_partial(self):
         from web import search_cli
@@ -1629,6 +1871,18 @@ class HttpRouteTests(unittest.TestCase):
         self.assertNotIn("Online first only", output.getvalue())
         self.assertIn("returned partial results", output.getvalue())
 
+    def test_terminal_rejects_a_year_after_startup(self):
+        from web import search_cli
+
+        year = date.today().year
+        with mock.patch.object(web, "topic_search") as search, mock.patch.dict(
+            "os.environ", {"SCHOLARSPIDER_LANG": "en"}
+        ), mock.patch("sys.stderr", new_callable=io.StringIO) as error, self.assertRaises(SystemExit) as caught:
+            search_cli.main(["search", "paper", "--year-to", str(year + 1)])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn(f"1900 to {year}", error.getvalue())
+        search.assert_not_called()
+
     def test_terminal_doi_distinguishes_an_incomplete_search_from_no_matches(self):
         from web import search_cli
 
@@ -1636,7 +1890,8 @@ class HttpRouteTests(unittest.TestCase):
             (set(), 0, ("DOI not found",), False),
             ({"openalex"}, 1, ("Source crossref completed with no matches",
                               "Source openalex failed", "Search incomplete"), True),
-            ({"openalex", "crossref"}, 1, ("Search incomplete",), True),
+            ({"openalex", "crossref"}, 1,
+             ("Source openalex failed", "Source crossref failed", "Search incomplete"), True),
         )
         for unavailable, expected, messages, incomplete in cases:
             with self.subTest(unavailable=unavailable):
@@ -1654,6 +1909,20 @@ class HttpRouteTests(unittest.TestCase):
                     self.assertIn(message, output.getvalue())
                 if incomplete:
                     self.assertNotIn("DOI not found", output.getvalue())
+
+    def test_terminal_json_keeps_both_failed_sources(self):
+        from web import search_cli
+
+        with mock.patch.object(web, "_doi_topic_rows", side_effect=TimeoutError), \
+                mock.patch.object(web, "_topic_pause"), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
+                mock.patch("sys.stderr", new_callable=io.StringIO):
+            status = search_cli.main(["search", "10.1234/fixture", "--json"])
+        result = json.loads(output.getvalue())
+        self.assertEqual(status, 1)
+        self.assertEqual(result["rows"], [])
+        self.assertEqual(result["source_status"], {"openalex": "failed", "crossref": "failed"})
+        self.assertIn("timed out", result["source_errors_en"]["crossref"])
 
     def test_topic_search_openalex_page_is_opt_in_and_validated(self):
         with mock.patch.object(web, "topic_search", return_value={"next_page": 2}) as search:
@@ -1973,14 +2242,10 @@ class AutoIndexTests(unittest.TestCase):
                     mock.patch.object(venue_index, "JOURNAL_NAMES", ["nature"]), \
                     mock.patch.object(venue_index, "journal_db", return_value=missing), \
                     mock.patch.object(venue_index, "build_acl") as acl, \
-                    mock.patch.object(venue_index, "build_cvf") as cvf, \
-                    mock.patch.object(venue_index, "build_eccv") as eccv, \
                     mock.patch.object(venue_index, "build_pmlr") as pmlr, \
                     mock.patch.object(venue_index, "build_journals") as journals:
                 web._auto_build_indexes()
             acl.assert_called_once()
-            cvf.assert_called_once()
-            eccv.assert_called_once()
             pmlr.assert_called_once()
             journals.assert_called_once()
 

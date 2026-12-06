@@ -10,24 +10,28 @@ import { bindPageLanguage, locale, setLanguage, t } from "./i18n.js";
 import { $, $$, clear, el } from "./dom.js";
 import { html, render } from "./html.js";
 import { api, post } from "./api.js";
-import { applyTheme, preferredTheme, searchRunning, state } from "./store.js";
+import { applyTheme, canStartSearch, preferredTheme, state } from "./store.js";
 import { readSearchView } from "./search-session.js";
-import { toast, isDialogOpen } from "./ui.js";
+import {
+  compareSortValues, confirmDeletion, isDialogOpen, showSortDirection, toast,
+  wireDeleteConfirmation, wireRecentSearches, wireSortControl,
+} from "./ui.js";
 import { wireLog, clearLog, logError, renderSearchLog, writeLog } from "./log.js";
 import {
-  startJob, resumeRunningJob, openPageConnection, updateSearchButton, updateConnectionLabel,
+  resumeRunningJob, openPageConnection, updateQueryButton, updateSearchButton, updateConnectionLabel,
   renderServiceLog,
 } from "./job.js";
 import {
   wireResults, resetResults, refreshSearchResults, openPaperDetail, renderResults,
   defaultResultLanguage, searchYears, flushSearchResults, downloadText, exportRis, focusResultFilter,
   renderSearchOutcome, restoreResultView,
-  setSearchProgress, siteLabel,
+  setSearchProgress, siteLabel, setVenuePack, journalImpact, paperMetadata, renderMath,
 } from "./results.js";
 import { addNotice, clearNotices, formatFailure, renderNotices } from "./notices.js";
 import {
-  listLibrary, listSearches, loadCollections, refreshLibraryButton, removeEntry, removeSearch,
-  recordSearch, createBackup, restoreBackup,
+  listLibrary, listSearches, loadCollections, refreshLibraryButton, removeCollectionEntries,
+  recordSearch, createBackup, restoreBackup, saveEntry,
+  organizeLibrary,
 } from "./library.js";
 
 /* ── 搜索补全 ─────────────────────────────────────────────────────── */
@@ -53,6 +57,7 @@ function chooseSuggestion(index) {
   const item = suggestItems[index];
   if (!item) return;
   $("topic").value = item.text;
+  updateQueryButton();
   hideSuggestions();
   $("topic").focus();
 }
@@ -111,18 +116,19 @@ function wireSuggestions() {
   const box = $("suggestions");
   if (!input || !box) return;
   input.addEventListener("input", () => {
-    clearTimeout(suggestTimer);
+    hideSuggestions();
     const term = input.value.trim();
-    if (term.length < 1) {
-      hideSuggestions();
+    if (!term) {
+      void requestSuggestions("");
       return;
     }
     suggestTimer = setTimeout(() => requestSuggestions(term), 180);
   });
   input.addEventListener("focus", () => {
-    if (input.value.trim()) requestSuggestions(input.value.trim());
+    void requestSuggestions(input.value.trim());
   });
   input.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     const open = !box.hidden && suggestItems.length > 0;
     if (event.key === "Tab" && open) {
       event.preventDefault();
@@ -206,29 +212,38 @@ function apiSourcesFor(topic, sources) {
     || venueCatalog.venues[name]?.language === "zh");
 }
 
-function browserSitesFor(topic, sites) {
-  return isDoiQuery(topic) || topicLanguage(topic) === "en" ? [] : sites;
-}
-
 let activeSearchController = null;
 const SOURCE_SEARCH_TIMEOUT = 40000;
+// Give the detailed Europe PMC request and its metadata fallback time to finish.
+const EUROPE_PMC_SEARCH_TIMEOUT = 55000;
 
-async function runApiSourcesLive(search) {
-  const { query: topic, sources, years } = search;
+async function runApiSourcesLive(search, retrySource) {
+  const { query: topic, years } = search;
+  const sources = retrySource ? [retrySource] : search.sources;
   const [year_from, year_to] = years;
   const exactDoi = search.exactDoi;
-  const setStatus = (message) => {
-    setSearchProgress(exactDoi && message ? t("按 DOI 精确查找 · {0}", message) : message);
+  const setStatus = (message, ...args) => {
+    if (exactDoi && message) setSearchProgress("按 DOI 精确查找 · {0}", { message, args });
+    else setSearchProgress(message, ...args);
   };
   const controller = new AbortController();
-  const searchId = crypto.randomUUID().replaceAll("-", "");
+  const activeSources = new Set();
+  const cancelSource = searchId => post("/api/topic/cancel", { search_id: searchId }).catch(() => {});
   controller.signal.addEventListener("abort", () => {
-    void post("/api/topic/cancel", { search_id: searchId }).catch(() => {});
+    for (const searchId of activeSources) void cancelSource(searchId);
   }, { once: true });
   activeSearchController = controller;
   state.apiSearchRunning = true;
+  if (retrySource) {
+    delete search.sourceStatus[retrySource];
+    delete search.sourceErrors[retrySource];
+    delete search.timing.sourceMs[retrySource];
+    search.resultsFinal = false;
+  }
   updateSearchButton();
-  setStatus(t("正在检索 {0} 个来源…", sources.length));
+  renderNotices();
+  if (retrySource) setStatus("正在重试 {0}…", siteLabel(retrySource));
+  else setStatus("正在检索 {0} 个来源…", sources.length);
 
   let done = 0;
   let rendering;
@@ -240,19 +255,22 @@ async function runApiSourcesLive(search) {
       pending.catch(error => { renderError = error; });
     }
   }
-  function reportSource(source, status, detail, logDetail) {
+  function reportSource(source, status, detail) {
     search.sourceStatus[source] = status;
     search.sourceErrors[source] = detail;
     renderSearchOutcome();
     const partial = status === "partial";
-    addNotice(formatFailure(source, detail), partial ? "warn" : "err");
-    if (partial) writeLog("WARNING [{0}] 仅返回部分结果。{1}", source, logDetail);
-    else writeLog("ERROR [{0}] {1}", source, logDetail);
+    renderNotices();
+    if (partial) writeLog("WARNING [{0}] 仅返回部分结果。{1}", source, detail);
+    else writeLog("ERROR [{0}] {1}", source, detail);
   }
   async function runSource(source, sourceIndex) {
       if (controller.signal.aborted) return;
+      const searchId = crypto.randomUUID().replaceAll("-", "");
+      activeSources.add(searchId);
       let page = source === "openalex" && !exactDoi ? 1 : null;
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(SOURCE_SEARCH_TIMEOUT)]);
+      const timeout = source === "europepmc" ? EUROPE_PMC_SEARCH_TIMEOUT : SOURCE_SEARCH_TIMEOUT;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
       const start = performance.now();
       try {
         do {
@@ -267,14 +285,15 @@ async function runApiSourcesLive(search) {
             search.sourceCounts[source] += count;
             queueResults();
           }
-          if (page > 1) writeLog("INFO [{0}] 第 {1} 页 · {2} 条", source, page, count);
-          else writeLog("INFO [{0}] {1} 条", source, count);
-          if (data.source_errors?.[source]) {
-            const detail = data.source_errors[source];
+          const detail = data.source_errors?.[source];
+          if (count || !detail) {
+            if (page > 1) writeLog("INFO [{0}] 第 {1} 页 · {2} 条", source, page, count);
+            else writeLog("INFO [{0}] {1} 条", source, count);
+          }
+          if (detail) {
             const english = data.source_errors_en?.[source];
             const sourceStatus = search.sourceCounts[source] ? "partial" : data.source_status?.[source] || "failed";
-            reportSource(source, sourceStatus, locale() === "en" ? english || detail : detail,
-              { text: detail, en: english });
+            reportSource(source, sourceStatus, { text: detail, en: english });
           }
           page = data.next_page ?? null;
         } while (page !== null);
@@ -282,22 +301,27 @@ async function runApiSourcesLive(search) {
       } catch (error) {
         if (activeSearchController !== controller || error?.name === "AbortError" || error?.aborted) return;
         const timedOut = error?.name === "TimeoutError";
+        if (timedOut) void cancelSource(searchId);
         const timeoutMessage = "来源响应超时，请稍后再试";
-        const detail = timedOut ? t(timeoutMessage) : String(error.message || "");
         reportSource(source, search.sourceCounts[source] ? "partial" : "failed",
-          detail, timedOut ? { message: timeoutMessage } : logError(error));
+          timedOut ? { message: timeoutMessage } : logError(error));
       } finally {
+        activeSources.delete(searchId);
         search.timing.sourceMs[source] = performance.now() - start;
         done += 1;
-        if (activeSearchController === controller && done < sources.length) {
-          setStatus(t("已处理 {0}/{1} 个来源 · 继续等待…", done, sources.length));
+        if (activeSearchController === controller && done === sources.length - 1) {
+          const remaining = sources.find(name => !Object.hasOwn(search.timing.sourceMs, name));
+          setStatus("已处理 {0}/{1} 个来源 · 等待 {2}…", done, sources.length, siteLabel(remaining));
+        } else if (activeSearchController === controller && done < sources.length) {
+          setStatus("已处理 {0}/{1} 个来源 · 继续等待…", done, sources.length);
         }
       }
   }
 
   const crossrefQueue = [];
   const requests = [];
-  for (const [index, source] of sources.entries()) {
+  for (const source of sources) {
+    const index = search.sources.indexOf(source);
     if (source === "crossref" || (source.startsWith("venue:") && venueCatalog.venues[source]?.provider !== "index")) {
       crossrefQueue.push([source, index]);
     } else {
@@ -325,9 +349,9 @@ async function runApiSourcesLive(search) {
     const rows = state.results?.rows || [];
     const found = rows.length;
     if (found) {
-      setStatus(t("找到 {0} 条论文 · {1} 条有 PDF", found, rows.filter(row => row.pdf_url).length));
+      setStatus("找到 {0} 条论文 · {1} 条有 PDF", found, rows.filter(row => row.pdf_url).length);
     } else if (state.browserJobRunning || state.browserJobPending) {
-      setStatus(t("浏览器来源检索中…"));
+      setStatus("浏览器来源检索中…");
     } else {
       setStatus("");
     }
@@ -337,6 +361,7 @@ async function runApiSourcesLive(search) {
       activeSearchController = null;
       state.apiSearchRunning = false;
       updateSearchButton();
+      renderNotices();
     }
   }
 }
@@ -376,76 +401,53 @@ function refineSearchYears() {
   }, 180);
 }
 
-function chosenBrowserSites() {
-  return [...document.querySelectorAll("#browser-sources input[type=checkbox]:checked")]
-    .map((box) => box.dataset.site)
-    .filter(Boolean);
-}
-
 function saveSearchHistory(search) {
   void recordSearch(search).then((saved) => {
-    if (!saved) addNotice(t("无法保存这条历史记录"), "warn");
-    else if ($("search-history").open) renderHistory();
+    if (!saved && state.searchMeta === search) addNotice(t("无法保存这条历史记录"), "warn");
+    else if (saved && $("search-history").open) renderHistory();
   });
 }
 
 function submitQuick(saved) {
-  if (searchRunning()) return;
-
   const input = $("topic");
   const topic = input.value.trim();
+  if (!canStartSearch(topic)) return;
   if (!topic) {
     toast(t("请先输入研究主题"), "err");
     input.focus();
     return;
   }
   const language = topicLanguage(topic);
-  const selectedSources = saved?.sources?.length || saved?.browserSites?.length
-    ? saved.sources : chosenSources();
-  const selectedBrowser = saved?.browserSites ?? chosenBrowserSites();
+  const savedSources = saved?.sources || [];
+  const available = savedSources.filter(source => source !== "semantic-scholar");
+  const retiredSources = Boolean(saved?.browserSites?.length) || available.length !== savedSources.length;
+  const selectedSources = available.length ? available
+    : retiredSources ? ["openalex", "crossref"] : chosenSources();
   const years = saved?.years ?? ["", ""];
   const sources = apiSourcesFor(topic, selectedSources);
-  const browserSites = browserSitesFor(topic, selectedBrowser);
-  if (saved?.sources?.length || saved?.browserSites?.length) restoreSourceSelection(sources, browserSites);
-  if (!sources.length && !browserSites.length) {
-    toast(language === "zh" ? t("中文主题请选择 OpenAlex/Crossref 或中文库")
+  if (saved?.sources?.length || retiredSources) restoreSourceSelection(sources);
+  if (!sources.length) {
+    toast(language === "zh" ? t("中文主题请选择 OpenAlex 或 Crossref")
                             : t("请至少勾选一个开放接口来源"), "err");
     return;
   }
+  activeSearchController?.abort();
   state.mergeMode = false;
-  const search = makeSearch(topic, sources, years, browserSites);
+  const search = makeSearch(topic, sources, years, []);
   state.searchMeta = search;
   hideSuggestions();
   resetResults(years);
   clearLog();
   clearNotices();
+  if (retiredSources) addNotice(t("历史中的部分来源已停用，已改用可用的公开学术接口"), "info");
   saveSearchHistory(search);
   setSearchProgress("");
   if ($("current-query")) $("current-query").textContent = topic;
   const skipped = selectedSources.filter((name) => !sources.includes(name));
-  const ignoredSites = selectedBrowser.filter((name) => !browserSites.includes(name));
   if (language === "zh" && skipped.length) {
     writeLog("INFO 中文主题：跳过 {0} 个英文接口", skipped.length);
   }
-  if (language === "en" && !isDoiQuery(topic) && ignoredSites.length) {
-    writeLog("INFO 英文主题：跳过中文浏览器站点");
-  }
-  if (browserSites.length) {
-    // Browser sites and open APIs run at the same time.  The API list paints
-    // first; the browser rows are merged when the job finishes.
-    state.browserJobPending = true;
-    updateSearchButton();
-    void startJob("/api/run", {
-      keywords: [topic], sites: browserSites, limit: 10, year_from: years[0], year_to: years[1],
-    },
-      t("检索"), { merge: true }).finally(() => {
-      state.browserJobPending = false;
-      updateSearchButton();
-    });
-  }
-  if (sources.length) {
-    void runApiSourcesLive(search);
-  }
+  void runApiSourcesLive(search);
 }
 
 function wireButtons() {
@@ -453,61 +455,125 @@ function wireButtons() {
     applyTheme(state.theme === "dark" ? "light" : "dark");
   });
   $("search-btn").addEventListener("click", () => submitQuick());
+  $("notice-bar").addEventListener("click", (event) => {
+    const source = event.target.closest("[data-retry-source]")?.dataset.retrySource;
+    const search = state.searchMeta;
+    if (!source || !search?.sources.includes(source) || search.sourceStatus[source] !== "failed"
+        || state.apiSearchRunning || !canStartSearch(search.query)) return;
+    void runApiSourcesLive(search, source);
+    $("search-status").focus({ preventScroll: true });
+  });
+  $("topic").addEventListener("input", updateQueryButton);
   $("topic").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       submitQuick();
     }
   });
 }
 
-const PACK_VENUES = venueCatalog.packs;
-
-function packVenueLabel(source, active) {
+function sourceOption(source) {
   const label = siteLabel(source);
   const venue = venueCatalog.venues[source];
   const crossref = venue && venue.provider !== "index";
-  const checkbox = el("input", {
-    type: "checkbox", checked: active, dataset: active ? { source } : null,
-  });
+  const checkbox = el("input", { type: "checkbox", dataset: { source } });
   return el("label", {
-    class: "pack-venue", title: crossref ? `${label} · Crossref` : null,
+    title: crossref ? `${label} · Crossref` : null,
   }, checkbox, label);
 }
 
-function renderPackVenues(pack) {
-  $("pack-venues").replaceChildren(...PACK_VENUES[pack].map((key) => packVenueLabel(key, true)));
+function renderSourceOptions() {
+  const existingApis = new Set($$("#api-sources input").map(box => box.dataset.source));
+  const subjectApis = new Set(Object.values(API_PRESETS).flat().filter(source => !existingApis.has(source)));
+  $("api-sources").append(...[...subjectApis].map(sourceOption));
+}
+
+function sourceAvailable(source) {
+  return locale() !== "en" || venueCatalog.venues[source]?.language !== "zh";
+}
+
+function renderVenueOptions() {
+  const venues = Object.keys(venueCatalog.venues)
+    .filter(sourceAvailable)
+    .sort((a, b) => siteLabel(a).localeCompare(siteLabel(b), "en"));
+  $("pack-venues").replaceChildren(...venues.map(sourceOption));
+  SOURCE_PRESETS.all = $$("#source-picker input[data-source]").map(box => box.dataset.source);
+}
+
+function updateSourceSummary() {
+  const names = chosenSources().map(siteLabel);
+  const limit = names.length > 3 ? 2 : 3;
+  const extra = Math.max(0, names.length - limit);
+  const separator = locale() === "en" ? ", " : "、";
+  const preview = names.slice(0, limit).join(separator) || t("未选择");
+  $("source-preview").textContent = preview;
+  $("source-preview").title = preview;
+  const overflow = $("source-overflow");
+  overflow.hidden = extra === 0;
+  overflow.textContent = extra ? `+${extra}` : "";
+  overflow.setAttribute("aria-label", t("另有 {0} 个来源", extra));
 }
 
 function setSelectedSources(names) {
+  const wanted = new Set(names);
   for (const box of $$("#source-picker input[data-source]")) {
-    box.checked = names.includes(box.dataset.source);
+    box.checked = wanted.has(box.dataset.source);
   }
 }
 
-const SOURCE_PRESETS = {
+const API_PRESETS = {
   ...venueCatalog.apiPresets,
   default: $$("#api-sources input").filter((input) => input.defaultChecked)
     .map((input) => input.dataset.source),
 };
+const SOURCE_PRESETS = Object.fromEntries(Object.entries(venueCatalog.packs).map(([pack, venues]) => [
+  pack, [...new Set([...API_PRESETS[pack], ...venues])],
+]));
 
-function applyPack(pack, label) {
-  const names = SOURCE_PRESETS[pack] || [];
-  setSelectedSources(names);
-  renderPackVenues(pack);
-  const summary = $("preset-menu")?.querySelector("summary");
-  if (summary) summary.title = t("当前学科包：{0}", label || pack);
+let activePack = "default";
+
+function updatePresetLabel() {
+  const menu = $("preset-menu");
+  const shortLabelKey = locale() === "en" ? "shortLabelEn" : "shortLabelZh";
+  let label = t("自选来源");
+  let shortLabel;
+  for (const button of $$("[data-preset]", menu)) {
+    const selected = button.dataset.preset === activePack;
+    button.setAttribute("aria-pressed", String(selected));
+    if (selected) {
+      label = button.textContent.trim();
+      shortLabel = button.dataset[shortLabelKey];
+    }
+  }
+  $("active-preset").textContent = shortLabel || label;
+  const summary = menu.querySelector("summary");
+  summary.title = label;
+  summary.setAttribute("aria-label", t("当前学科包：{0}", label));
 }
 
-function restoreSourceSelection(sources, browserSites) {
-  const wanted = new Set(sources);
-  const keys = [...new Set(Object.values(PACK_VENUES).flat())];
-  $("pack-venues").replaceChildren(...keys.filter(key =>
-    wanted.has(key),
-  ).map(key => packVenueLabel(key, true)));
+function applyPack(pack) {
+  setSelectedSources(SOURCE_PRESETS[pack].filter(sourceAvailable));
+  activePack = pack;
+  setVenuePack(activePack);
+  updatePresetLabel();
+  updateSourceSummary();
+}
+
+function restoreSourceSelection(sources) {
   setSelectedSources(sources);
-  for (const box of $$("#browser-sources input[data-site]")) box.checked = browserSites.includes(box.dataset.site);
-  $("preset-menu").querySelector("summary").removeAttribute("title");
+  // Older histories can contain source IDs that have no checkbox.
+  updateSourceSelection(sources);
+}
+
+function updateSourceSelection(sources = chosenSources()) {
+  const wanted = new Set(sources);
+  activePack = Object.keys(SOURCE_PRESETS).find(pack => {
+    const preset = SOURCE_PRESETS[pack].filter(sourceAvailable);
+    return preset.length === wanted.size && preset.every(source => wanted.has(source));
+  }) ?? null;
+  setVenuePack(activePack);
+  updatePresetLabel();
+  updateSourceSummary();
 }
 
 function wireSourcePreset() {
@@ -519,7 +585,7 @@ function wireSourcePreset() {
   });
   for (const button of $$("#preset-menu [data-preset]")) {
     button.addEventListener("click", () => {
-      applyPack(button.dataset.preset, button.textContent.trim());
+      applyPack(button.dataset.preset);
       menu.open = false;
       menu.querySelector("summary").focus({ preventScroll: true });
       // Closing the menu can scroll the page when the focused button leaves
@@ -534,6 +600,78 @@ function wireSourcePreset() {
 }
 
 let collectionsReadError = "";
+const collectionSelection = { library: null, history: null };
+let organizingLibrary = false;
+
+function syncCollectionSelection(kind, all) {
+  const selected = collectionSelection[kind];
+  const toggle = $(`${kind}-select`);
+  toggle.disabled = !all.length && !selected;
+  $(`${kind}-clear`).disabled = !all.length;
+  toggle.textContent = t(selected ? "结束选择" : "选择");
+  toggle.setAttribute("aria-expanded", String(Boolean(selected)));
+  $(`${kind}-selection`).hidden = !selected;
+  if (selected) {
+    const keys = new Set(all.map(entry => entry.key));
+    for (const key of selected) if (!keys.has(key)) selected.delete(key);
+    $(`${kind}-selected`).textContent = t("已选 {0} 项", selected.size);
+    $(`${kind}-delete-selected`).disabled = !selected.size;
+  }
+  if (kind === "library") $("library-organize-fields").disabled = !selected?.size || organizingLibrary;
+}
+
+function collectionCheckbox(kind, all, key, label) {
+  const selected = collectionSelection[kind];
+  if (!selected) return null;
+  const box = el("input", { type: "checkbox", class: "collection-check",
+    "aria-label": t("选择 {0}", label), onchange: () => {
+      if (box.checked) selected.add(key);
+      else selected.delete(key);
+      syncCollectionSelection(kind, all);
+    } });
+  box.checked = selected.has(key);
+  return box;
+}
+
+function makeCollectionRowSelectable(item, box) {
+  item.classList.add("collection-selectable");
+  item.addEventListener("click", event => {
+    if (event.target.closest("label, input, a, button") || !window.getSelection()?.isCollapsed) return;
+    box.click();
+  });
+}
+
+function wireCollectionSelection(kind, dialog, render) {
+  const toggle = $(`${kind}-select`);
+  toggle.onclick = () => {
+    collectionSelection[kind] = collectionSelection[kind] ? null : new Set();
+    render();
+  };
+  dialog.addEventListener("close", () => { collectionSelection[kind] = null; });
+
+  const clearButton = $(`${kind}-clear`);
+  const deleteSelected = $(`${kind}-delete-selected`);
+  let deleting = false;
+  async function remove(keys, message) {
+    if (deleting || !await confirmDeletion(message)) return;
+    deleting = true;
+    deleteSelected.disabled = clearButton.disabled = true;
+    const removed = await removeCollectionEntries(kind, keys);
+    deleting = false;
+    if (removed) collectionSelection[kind] = null;
+    render();
+    if (!removed) toast(t("删除失败，请检查本机数据目录"), "err");
+    else {
+      if (kind === "library") renderResults();
+      if (dialog.open) (toggle.disabled ? $(`${kind}-close`) : toggle).focus();
+    }
+  }
+  deleteSelected.onclick = () => {
+    const keys = [...(collectionSelection[kind] || [])];
+    if (keys.length) void remove(keys, t("删除所选的 {0} 项？", keys.length));
+  };
+  clearButton.onclick = () => remove(null, t(kind === "library" ? "删除全部收藏？" : "删除全部检索记录？"));
+}
 
 function renderLibrary() {
   const body = $("library-body");
@@ -541,55 +679,133 @@ function renderLibrary() {
   clear(body);
   $("library-backup").disabled = Boolean(collectionsReadError);
   if (collectionsReadError) {
+    syncCollectionSelection("library", []);
     $("library-export").disabled = true;
     body.append(el("p", { class: "library-empty", role: "alert", text: collectionsReadError }));
     return;
   }
-  const items = listLibrary();
-  $("library-export").disabled = !items.length;
+  const all = listLibrary();
+  syncCollectionSelection("library", all);
+  const tag = $("library-tag");
+  const chosen = tag.value;
+  clear(tag);
+  tag.append(el("option", { value: "", text: t("全部标签") }));
+  for (const value of [...new Set(all.flatMap(entry => entry.tags || []))].sort()) tag.append(el("option", { value, text: value }));
+  tag.value = [...tag.options].some(option => option.value === chosen) ? chosen : "";
+  const group = $("library-group");
+  const groupValue = group.value;
+  clear(group);
+  group.append(el("option", { value: "", text: t("全部分组") }));
+  for (const value of [...new Set(all.map(entry => entry.group).filter(Boolean))].sort()) {
+    group.append(el("option", { value, text: value }));
+  }
+  group.value = [...group.options].some(option => option.value === groupValue) ? groupValue : "";
+  const query = $("library-search").value.trim().toLowerCase();
+  const items = all.filter(entry => (!tag.value || entry.tags?.includes(tag.value)) &&
+    (!group.value || entry.group === group.value) &&
+    [entry.row?.title, entry.row?.authors, entry.row?.venue, entry.row?.abstract, entry.note, ...(entry.tags || [])].join(" ").toLowerCase().includes(query));
+  const order = $("library-sort").value;
+  const direction = $("library-sort-direction").dataset.direction;
+  const value = {
+    saved: entry => entry.savedAt,
+    date: entry => entry.row?.date,
+    cited: entry => entry.row?.citation_count == null ? null : Number(entry.row.citation_count),
+    jif: entry => journalImpact(entry.row || {})?.value,
+    title: entry => entry.row?.title,
+  }[order];
+  items.sort((a, b) => compareSortValues(value(a), value(b), direction));
+  $("library-export").disabled = !all.length;
   if (!items.length) {
-    body.append(el("p", { class: "library-empty", text: t("尚无收藏。点论文旁的「收藏」即可添加。") }));
+    body.append(el("p", { class: "library-empty", text: t(all.length ? "没有匹配的收藏" : "尚无收藏。点论文旁的「收藏」即可添加。") }));
     return;
   }
   for (const entry of items) {
     const row = entry.row || {};
     const item = el("div", { class: "library-item" });
-    item.append(el("strong", { text: row.title || entry.key }));
-    item.append(el("div", {
-      class: "hint",
-      text: [row.authors, row.venue, row.date, row.doi].filter(Boolean).join(" · "),
-    }));
+    const title = el("strong", { text: row.title || entry.key });
+    renderMath(title);
+    const box = collectionCheckbox("library", all, entry.key, row.title || entry.key);
+    item.append(box ? el("label", { class: "collection-title" }, box, title) : title, paperMetadata(row));
+    if (entry.group) item.append(el("div", { class: "hint", text: t("分组：{0}", entry.group) }));
     if (entry.tags?.length) {
       item.append(el("div", { class: "hint", text: t("标签：{0}", entry.tags.join("、")) }));
     }
     if (entry.note) item.append(el("div", { class: "library-note", text: entry.note }));
+    body.append(item);
+    if (box) {
+      makeCollectionRowSelectable(item, box);
+      continue;
+    }
     const actions = el("div", { class: "paper-links" });
     actions.append(el("button", {
       class: "btn subtle small", text: t("详情"),
       onclick: () => openPaperDetail(row),
     }));
+    const editor = el("details", { class: "library-editor" });
+    const tags = el("input", { value: (entry.tags || []).join(", "), placeholder: t("标签（逗号分隔）"), "aria-label": t("标签（逗号分隔）") });
+    const note = el("textarea", { value: entry.note || "", placeholder: t("笔记"), "aria-label": t("笔记"), rows: 3 });
+    editor.append(el("summary", { class: "btn subtle small", text: t("编辑标签和笔记") }), tags, note, el("button", { class: "btn primary small", text: t("保存修改"), onclick: async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      if (await saveEntry(row, { tags: tags.value.split(/[,，]/), note: note.value })) renderLibrary();
+      else { button.disabled = false; toast(t("收藏写入失败，请检查本机数据目录"), "err"); }
+    }}));
     actions.append(el("button", {
       class: "btn subtle small", text: t("取消收藏"),
       onclick: async (event) => {
         const button = event.currentTarget;
+        if (!await confirmDeletion(t("取消收藏这篇论文？"))) return;
         button.disabled = true;
-        if (!await removeEntry(entry.key)) {
+        if (!await removeCollectionEntries("library", [entry.key])) {
           button.disabled = false;
           toast(t("收藏删除失败，请检查本机数据目录"), "err");
           return;
         }
         renderLibrary();
         renderResults();
+        $("library-close").focus();
       },
     }));
-    item.append(actions);
-    body.append(item);
+    item.append(actions, editor);
   }
 }
 
 function wireLibrary() {
   const dialog = $("library");
   if (!dialog) return;
+  wireCollectionSelection("library", dialog, renderLibrary);
+  $("library-search").addEventListener("input", renderLibrary);
+  wireSortControl("library-sort", renderLibrary);
+  $("library-tag").addEventListener("change", renderLibrary);
+  $("library-group").addEventListener("change", renderLibrary);
+  const operation = $("library-operation");
+  const value = $("library-organize-value");
+  const updateField = () => {
+    const label = t(operation.value === "group" ? "分组名称" : "标签（逗号分隔）");
+    value.hidden = operation.value === "ungroup";
+    value.required = !value.hidden;
+    value.placeholder = label;
+    value.setAttribute("aria-label", label);
+  };
+  operation.addEventListener("change", updateField);
+  updateField();
+  $("library-organize-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const selected = collectionSelection.library;
+    if (!selected?.size || organizingLibrary) return;
+    const text = value.value.trim();
+    const mode = operation.value;
+    const changes = mode === "group" ? { group: text } : mode === "ungroup"
+      ? { group: "" } : { [mode]: text.split(/[,，]/).map(tag => tag.trim()).filter(Boolean) };
+    if (mode !== "ungroup" && !(changes.group || changes[mode]?.length)) return;
+    organizingLibrary = true;
+    syncCollectionSelection("library", listLibrary());
+    const ok = await organizeLibrary([...selected], changes);
+    organizingLibrary = false;
+    if (ok && collectionSelection.library === selected) value.value = "";
+    renderLibrary();
+    toast(t(ok ? "已更新收藏" : "收藏写入失败，请检查本机数据目录"), ok ? "ok" : "err");
+  });
   $("library-btn")?.addEventListener("click", async () => {
     await refreshCollections();
     if (isDialogOpen()) return;
@@ -634,17 +850,26 @@ function renderHistory() {
   const body = $("history-body");
   clear(body);
   if (collectionsReadError) {
+    syncCollectionSelection("history", []);
     body.append(el("p", { role: "alert", text: collectionsReadError }));
     return;
   }
-  const entries = listSearches();
+  const all = listSearches();
+  syncCollectionSelection("history", all);
+  const queryFilter = $("history-search").value.trim().toLowerCase();
+  const entries = all.filter(entry => entry.query.toLowerCase().includes(queryFilter));
+  const order = $("history-sort").value;
+  const direction = $("history-sort-direction").dataset.direction;
+  const field = order === "title" ? "query" : "savedAt";
+  entries.sort((a, b) => compareSortValues(a[field], b[field], direction));
   if (!entries.length) {
-    body.append(el("p", { text: t("还没有检索记录。") }));
+    body.append(el("p", { text: t(all.length ? "没有匹配的历史记录" : "还没有检索记录。") }));
     return;
   }
   for (const entry of entries) {
     const { query, savedAt, years } = entry;
-    const search = el("button", {
+    const box = collectionCheckbox("history", all, entry.key, query);
+    const search = box ? el("label", { class: "collection-title history-query" }, box, query) : el("button", {
       class: "btn subtle history-query",
       type: "button", text: query,
       dataset: { historyQuery: "" },
@@ -656,6 +881,7 @@ function renderHistory() {
     });
     const timestamp = Date.parse(savedAt);
     const item = el("div", { class: "history-item" }, search);
+    if (entry.sources?.length) item.append(el("span", { class: "history-sources", text: entry.sources.map(siteLabel).join(" · ") }));
     if (years?.some(Boolean)) item.append(el("span", { class: "hint", text: years.join("–") }));
     if (Number.isFinite(timestamp)) {
       item.append(el("time", {
@@ -664,13 +890,15 @@ function renderHistory() {
         text: new Date(timestamp).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }),
       }));
     }
-    item.append(el("button", {
+    if (box) makeCollectionRowSelectable(item, box);
+    else item.append(el("button", {
       class: "btn subtle small", type: "button", text: t("删除"),
       "aria-label": t("删除检索记录 {0}", query),
       onclick: async (event) => {
         const button = event.currentTarget;
+        if (!await confirmDeletion(t("删除这条检索记录？"))) return;
         button.disabled = true;
-        if (!await removeSearch(query)) {
+        if (!await removeCollectionEntries("history", [entry.key])) {
           button.disabled = false;
           toast(t("无法删除这条历史记录"), "err");
           return;
@@ -686,6 +914,9 @@ function renderHistory() {
 
 function wireHistory() {
   const dialog = $("search-history");
+  wireCollectionSelection("history", dialog, renderHistory);
+  $("history-search").addEventListener("input", renderHistory);
+  wireSortControl("history-sort", renderHistory);
   $("history-btn").addEventListener("click", async () => {
     await refreshCollections();
     if (isDialogOpen()) return;
@@ -762,6 +993,7 @@ function wireHelp() {
     example.addEventListener("click", () => {
       const topic = $("topic");
       topic.value = example.textContent.trim();
+      applyPack(example.closest("[data-example-subject]").dataset.exampleSubject);
       dialog.close();
       submitQuick();
       $("search-btn").scrollIntoView({ block: "nearest" });
@@ -779,7 +1011,7 @@ function wireDropdowns() {
     const summary = dropdown.querySelector("summary");
     const close = () => {
       dropdown.open = false;
-      summary.focus();
+      summary.focus({ preventScroll: true });
     };
     dropdown.addEventListener("click", (event) => {
       if (event.target.closest(".dropdown-panel button")) close();
@@ -815,9 +1047,14 @@ function wireDisplaySettings() {
     }
   };
   const applyLanguage = (value) => {
+    const sources = chosenSources();
     setLanguage(value);
     markSelected(language, locale());
     showLanguage();
+    for (const button of $$(".sort-direction")) showSortDirection(button);
+    renderVenueOptions();
+    if (activePack) applyPack(activePack);
+    else restoreSourceSelection(sources.filter(sourceAvailable));
   };
   const applySize = (value) => {
     const size = value === "large" || value === "extra-large" ? value : "standard";
@@ -863,10 +1100,8 @@ function wireDisplaySettings() {
 function wireClosePage() {
   const key = "scholarspider.skip-close-reminder";
   const dialog = $("close-page-dialog");
-  const closeTab = $("close-tab-dialog");
   const skipOption = $("skip-close-reminder");
   const restore = $("restore-close-reminder");
-  const closeButton = $("close-page-btn");
   const host = window.scholarSpiderWindowId ? window.chrome.webview : null;
 
   function showReminder() {
@@ -880,9 +1115,6 @@ function wireClosePage() {
     // An already-open window may still be using the previous launcher.
     const usesPageDialog = window.scholarSpiderCloseBridge;
     restore.hidden = !window.scholarSpiderSkipCloseReminder;
-    closeButton.addEventListener("click", () => {
-      host.postMessage(usesPageDialog ? "request-close" : "close");
-    });
     restore.addEventListener("click", () => host.postMessage("restore-close-reminder"));
     // Send the native command during submission so a background window
     // does not have to wait for the dialog's queued close event.
@@ -895,7 +1127,10 @@ function wireClosePage() {
     });
     dialog.addEventListener("cancel", () => host.postMessage("cancel-close"));
     host.addEventListener("message", ({ data }) => {
-      if (data === "show-close-dialog") showReminder();
+      if (data === "show-close-dialog") {
+        showReminder();
+        if (dialog.open) host.postMessage("close-dialog-shown");
+      }
       if (data === "close-reminder-skipped") restore.hidden = false;
       if (data === "close-reminder-enabled" || data === "close-reminder-restored") {
         restore.hidden = true;
@@ -909,7 +1144,6 @@ function wireClosePage() {
   }
 
   let skipping = false;
-  let closing = false;
   try {
     skipping = localStorage.getItem(key) === "yes";
   } catch {
@@ -932,33 +1166,13 @@ function wireClosePage() {
     setSkipping(value);
   }
 
-  function leavePage() {
-    closing = true;
-    window.close();
-    // Tabs opened by the user may require the browser's own close button.
-    setTimeout(() => closeTab.showModal(), 250);
-  }
-
-  closeButton.addEventListener("click", () => {
-    if (skipping) {
-      leavePage();
-      return;
-    }
-    showReminder();
-  });
-  dialog.addEventListener("close", () => {
-    if (dialog.returnValue !== "close") return;
-    if (skipOption.checked) saveSkipping(true);
-    leavePage();
-  });
-  closeTab.addEventListener("close", () => { closing = false; });
   restore.addEventListener("click", () => saveSkipping(false));
   window.addEventListener("storage", (event) => {
     if (event.key === key) setSkipping(event.newValue === "yes");
   });
 
   window.addEventListener("beforeunload", (event) => {
-    if (!skipping && !closing && navigator.userActivation?.hasBeenActive !== false) {
+    if (!skipping && navigator.userActivation?.hasBeenActive !== false) {
       // Browser-owned confirmation. Its message is controlled by the browser.
       event.preventDefault();
       event.returnValue = true;
@@ -988,17 +1202,19 @@ function wireShortcuts() {
 }
 
 async function boot() {
+  renderSourceOptions();
   wireDisplaySettings();
   wireDropdowns();
   applyTheme(preferredTheme());
   wireClosePage();
+  wireDeleteConfirmation();
   wireHelp();
   wireLog();
   wireResults(refineSearchYears);
   wireButtons();
   wireSuggestions();
-  // Reserve the height of the largest pack at the current width and font size.
-  $("pack-venue-reserve").append(...PACK_VENUES.all.map((key) => packVenueLabel(key, false)));
+  for (const input of $$('input[type="search"]')) wireRecentSearches(input);
+  $("source-picker").addEventListener("change", () => updateSourceSelection());
   wireSourcePreset();
   wireLibrary();
   wireHistory();
@@ -1006,18 +1222,24 @@ async function boot() {
   wireShortcuts();
   void refreshCollections();
   const view = await readSearchView();
-  if (view) {
+  if (view && !state.searchMeta) {
     const saved = view.search;
-    state.searchMeta = { ...makeSearch(saved.query, saved.sources, saved.years, saved.browserSites), ...saved };
+    const sources = saved.sources.filter(source => source !== "semantic-scholar");
+    delete saved.sourceStatus["semantic-scholar"];
+    delete saved.sourceErrors["semantic-scholar"];
+    delete saved.sourceCounts["semantic-scholar"];
+    state.searchMeta = { ...makeSearch(saved.query, sources, saved.years, saved.browserSites), ...saved, sources };
     state.results = view.results;
+    state.searchMeta.restoredRows = view.results?.rows || [];
     $("topic").value = saved.query;
     $("current-query").textContent = saved.query;
-    for (const source of [...saved.sources, ...saved.browserSites]) {
+    for (const source of [...sources, ...saved.browserSites]) {
       if (!["complete", "failed", "partial", "blocked", "stopped"].includes(saved.sourceStatus[source])) {
         saved.sourceStatus[source] = saved.sourceCounts[source] > 0 ? "partial" : "stopped";
       }
     }
     restoreResultView(view);
+    renderNotices();
   } else {
     renderResults();
   }

@@ -22,6 +22,11 @@ export function searchRunning() {
   return state.apiSearchRunning || state.browserJobRunning || state.browserJobPending || state.mergeMode;
 }
 
+export function canStartSearch(topic) {
+  if (state.browserJobRunning || state.browserJobPending || state.mergeMode) return false;
+  return !state.apiSearchRunning || Boolean(topic && topic !== state.searchMeta?.query);
+}
+
 const THEME_KEY = "scholarspider.theme";
 
 export function storedTheme() {

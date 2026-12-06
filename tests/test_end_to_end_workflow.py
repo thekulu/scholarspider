@@ -55,29 +55,28 @@ class EndToEndWorkflowTests(unittest.TestCase):
                 self.assertTrue(row.get("pdf_path"), row["title"])
             self.assertTrue(all(not row.get("status") for row in rows[11:]))
 
-    def test_main_runs_each_keyword_in_order_with_one_visible_driver(self):
+    def test_main_runs_each_keyword_in_order_with_legacy_headed_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
-            driver = MagicMock()
             calls = []
 
             def fake_crawl(site, template, keyword, args, folder, shared):
-                calls.append((site, keyword, shared is driver))
+                calls.append((site, keyword, shared))
                 return args.limit
 
-            argv = ["--keyword", "哲学", "--keyword", "历史学", "--sites", "cnki",
+            argv = ["--keyword", "哲学", "--keyword", "历史学", "--sites", "arxiv",
                     "--limit", "10", "--headed", "--output", str(output)]
-            with patched("make_driver", return_value=driver), \
+            with patched("make_driver") as make_driver, \
                  patch.object(spider, "crawl_one", side_effect=fake_crawl):
                 spider.main(argv)
-            self.assertEqual(calls, [("cnki", "哲学", True), ("cnki", "历史学", True)])
-            driver.quit.assert_called_once()
+            self.assertEqual(calls, [("arxiv", "哲学", None), ("arxiv", "历史学", None)])
+            make_driver.assert_not_called()
 
     @patch.dict("os.environ", {"SCHOLARSPIDER_LANG": "en"})
     def test_no_pdf_mode_reports_reading_instead_of_download(self):
         with tempfile.TemporaryDirectory() as tmp:
             driver = MagicMock()
-            argv = ["--keyword", "哲学", "--sites", "cnki", "--limit", "10",
+            argv = ["--keyword", "哲学", "--sites", "arxiv", "--limit", "10",
                     "--no-pdf", "--headed", "--output", tmp]
             with patched("make_driver", return_value=driver), \
                  patch.object(spider, "crawl_one", return_value=7), \

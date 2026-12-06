@@ -34,6 +34,11 @@ _MIXED_TOPIC_ALIASES = {
     "物理信息神经网络": " physics informed neural networks ",
 }
 _IMAGING_TERMS = re.compile(r"医学影像|医学图像|医疗影像")
+_SECONDARY_ANALYSIS = re.compile(
+    r"\b(?:extension|post[- ]hoc|secondary (?:analysis|endpoint)|follow[- ]up|"
+    r"exploratory analys(?:is|es)|patient[- ]reported outcomes?|pooled analys(?:is|es)|"
+    r"(?:a|systematic) review|prespecified analysis|meta[- ]analysis|study protocol)\b",
+)
 
 
 def equivalent_chinese_topic(topic: str) -> str:
@@ -176,11 +181,13 @@ def relevance_score(topic: str, row: dict) -> float:
     citations = math.log1p(max(0, int(row.get("citation_count") or 0)))
     impact = min(12.0, citations * 0.9) * coverage
     score = rank_score + 16.0 * title_coverage ** 2 + 5.0 * coverage ** 2 + impact
+    identifiers = set(re.findall(r"\b([a-z]{2,})[\s-]+(\d+)\b", topic.lower()))
+    trial_query = bool(identifiers and re.search(r"\btrials?\b", topic.lower()))
     if core := complementary_query(topic):
         if _search_tokens(_normalise_topic(core)) <= title_terms:
             # A highly cited paper that names the topic can predate later
             # labels for its study design or trial. Keep this boost bounded.
-            score += min(18.0, citations * 2.0)
+            score += min(24.0, citations * 2.8) if trial_query else min(18.0, citations * 2.0)
     # Author names in queries help distinguish a method's original paper from later uses.
     if author_matches and coverage:
         score += min(8.0, 4.0 * len(author_matches))
@@ -207,10 +214,10 @@ def relevance_score(topic: str, row: dict) -> float:
         if discovery and (re.search(match, abstract) or first_detection):
             score += 10.0
     # Paper series and experiment names are compound identifiers (e.g. STEP 1).
-    identifiers = set(re.findall(r"\b([a-z]{2,})[\s-]+(\d+)\b", topic.lower()))
+    trial_title = re.sub(r"[‐‑‒–—]", "-", title)
     for name, number in identifiers:
         pattern = rf"\b{re.escape(name)}[\s-]+(\d+)\b"
-        title_numbers = re.findall(pattern, title)
+        title_numbers = re.findall(pattern, trial_title)
         if number in title_numbers:
             score += 8.0
         elif title_numbers:
@@ -220,11 +227,19 @@ def relevance_score(topic: str, row: dict) -> float:
             registrations = set(re.findall(r"\bnct\d{8}\b", abstract))
             if len(registrations) == 1 and re.search(r"\brandom(?:ised|ized|ly)\b", abstract):
                 score += 6.0
-    if identifiers and re.search(r"\b(extension|post[- ]hoc|secondary analysis|follow[- ]up)\b",
-                                 title):
-        if not re.search(r"\b(extension|post[- ]hoc|secondary analysis|follow[- ]up)\b",
-                         topic.lower()):
+        if trial_query:
+            # A range or list cites this trial alongside others, rather than
+            # identifying this publication as its primary report.
+            trial_list = rf"\b{re.escape(name)}(?:[\s-]+trials?)?[\s-]+\d+\s*(?:-|,|\band\b|\bto\b)\s*\d+"
+            if re.search(trial_list, trial_title):
+                score -= 10.0
+    if identifiers and not _SECONDARY_ANALYSIS.search(topic.lower()):
+        if _SECONDARY_ANALYSIS.search(title):
             score -= 7.0
+        elif trial_query:
+            # Mentions of secondary endpoints alone are common in primary reports.
+            if re.search(r"\b(?:post[- ]hoc|pooled) analys(?:is|es)\b", abstract):
+                score -= 5.0
 
     if not row.get("doi"):
         score -= 1.0
@@ -232,7 +247,7 @@ def relevance_score(topic: str, row: dict) -> float:
     if kind in _NON_ACADEMIC_TYPES:
         score -= 8.0
     if kind == "book-chapter" and not re.search(r"\b(?:chapter|book)\b", topic.lower()):
-        score -= 4.0
+        score -= 9.0 if trial_query else 4.0
     haystack = f"{title} {venue}"
     if any(marker in haystack if not marker.isascii()
            else re.search(rf"\b{re.escape(marker)}\b", haystack)

@@ -28,6 +28,7 @@ export async function api(path, options = {}) {
   try {
     body = await response.json();
   } catch {
+    if (options.signal?.aborted) throw options.signal.reason;
     // HTTP 层可能返回非 JSON 错误。
   }
   if (!response.ok) {

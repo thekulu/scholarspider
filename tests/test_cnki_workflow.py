@@ -284,7 +284,7 @@ class CnkiBrowserWorkflowTests(unittest.TestCase):
                                              detail_handle=child)
         self.assertTrue(recovered)
         self.assertEqual(len(self.driver.window_handles), 1)
-        self.assertIn("results", self.driver.title)
+        spider.WebDriverWait(self.driver, 5).until(lambda driver: "results" in driver.title)
 
     def test_pdf_button_keeps_authenticated_fallback_url(self):
         self.driver.get("data:text/html,<title>results</title>")

@@ -104,27 +104,38 @@ class AcademicSpiderTests(unittest.TestCase):
                 }])
                 self.assertEqual(result, 1 if failed else None)
 
-    def test_has_eleven_default_sites(self):
-        self.assertEqual(len(spider.SITES), 11)
+    def test_site_registry_excludes_semantic_scholar(self):
+        self.assertNotIn("semantic-scholar", spider.SITES)
 
     def test_select_sites_and_reject_unknown(self):
-        self.assertEqual([name for name, _ in spider.selected_sites("cnki,pubmed")], ["cnki", "pubmed"])
+        self.assertEqual([name for name, _ in spider.selected_sites("arxiv,pubmed")], ["arxiv", "pubmed"])
         with self.assertRaises(SystemExit):
             spider.selected_sites("does-not-exist")
 
-    def test_select_sites_accepts_cnki_host_alias_and_url(self):
-        self.assertEqual(
-            spider.selected_sites("kns.cnki.net"),
-            [("cnki", spider.SITES["cnki"])],
-        )
-        template = "https://kns.cnki.net/kns8/defaultresult/index?kw={query}"
-        self.assertEqual(spider.selected_sites(template), [("cnki", template)])
+    @patch.dict("os.environ", {"SCHOLARSPIDER_LANG": "en"})
+    def test_select_sites_rejects_retired_database_names_and_urls(self):
+        for site in ("cnki", "kns.cnki.net", "https://kns.cnki.net/", "wanfang",
+                     "https://s.wanfangdata.com.cn/", "cqvip", "https://www.cqvip.com/",
+                     "google-scholar", "baidu-scholar", "researchgate", "https://example.test/search"):
+            with self.subTest(site=site), self.assertRaisesRegex(SystemExit, "public academic APIs only"):
+                spider.selected_sites(site)
 
     @patch.dict("os.environ", {"SCHOLARSPIDER_LANG": "en"})
-    def test_all_excludes_institutional_sites(self):
+    def test_cli_rejects_browser_modes_before_opening_a_browser(self):
+        with patched("make_driver") as driver:
+            for option in ("--probe-sites", "--browser-only"):
+                with self.subTest(option=option), redirect_stderr(io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit) as stopped:
+                        spider.main([option, "--sites", "arxiv"])
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn("public academic APIs only", errors.getvalue())
+            driver.assert_not_called()
+
+    @patch.dict("os.environ", {"SCHOLARSPIDER_LANG": "en"})
+    def test_all_selects_only_public_api_adapters(self):
         self.assertEqual(dict(spider.selected_sites("all")), {
             name: url for name, url in spider.SITES.items()
-            if name not in {"web-of-science", "scopus"}
+            if name in {"arxiv", "pubmed"}
         })
         for name in ("Scopus", "web-of-science", "https://www.scopus.com/results"):
             with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "Subscription-only"):
@@ -145,20 +156,15 @@ class AcademicSpiderTests(unittest.TestCase):
             solve.assert_called_once_with("http://127.0.0.1:8765/verify/slider")
 
     def test_cli_accepts_multiple_keywords_without_csv_output(self):
-        # make_driver 必须一起 patch。`--sites cnki` 会触发「CNKI 不向无头浏览器
-        # 返回结果表」的自动切有头，于是 main() 走有头分支并**真的开一个浏览器**：
-        # 只 patch crawl_one 不够。这条在装了 Edge 的 Windows 上看不出问题，在
-        # ubuntu CI 和容器里直接 SessionNotCreatedException——实测就是容器里炸的。
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
-            driver = MagicMock()
-            with patched("make_driver", return_value=driver), \
+            with patched("make_driver") as make_driver, \
                     patch.object(spider, "crawl_one", return_value=2) as crawl:
-                spider.main(["--keyword", "one", "--keyword", "two", "--sites", "cnki",
-                             "--output", str(output), "--no-pdf"])
+                spider.main(["--keyword", "one", "--keyword", "two", "--sites", "arxiv",
+                             "--output", str(output), "--no-pdf", "--headed"])
             self.assertEqual(crawl.call_count, 2)
             self.assertFalse((output / "papers.csv").exists())
-            driver.quit.assert_called_once()
+            make_driver.assert_not_called()
 
     def test_blank_keywords_are_rejected_instead_of_becoming_a_full_crawl(self):
         # `--keyword ""` used to pass the "at least one keyword" check and then
@@ -273,6 +279,34 @@ class AcademicSpiderTests(unittest.TestCase):
         self.assertEqual(rows[0]["pdf_url"], "https://arxiv.org/pdf/1234.5678.pdf")
         self.assertEqual(session.get.call_args.kwargs["params"]["search_query"], 'ti:"A paper"')
 
+    def test_arxiv_api_prioritizes_an_exact_title_before_applying_the_limit(self):
+        session = MagicMock()
+        session.get.return_value.status_code = 200
+        session.get.return_value.text = """<feed xmlns='http://www.w3.org/2005/Atom'>
+          <entry><id>https://arxiv.org/abs/2401.10000</id><title>A related paper</title></entry>
+          <entry><id>https://arxiv.org/abs/1706.03762</id><title>Attention Is All You Need</title></entry>
+        </feed>"""
+        with patch.object(spider.requests, "Session", return_value=session):
+            rows = spider.api_search("arxiv", "Attention Is All You Need", 1)
+        self.assertGreater(session.get.call_args.kwargs["params"]["max_results"], 1)
+        self.assertEqual([row["title"] for row in rows], ["Attention Is All You Need"])
+
+    def test_arxiv_api_tries_title_lookup_when_a_small_search_misses_the_exact_title(self):
+        response = MagicMock()
+        response.status_code = 200
+        response.text = """<feed xmlns='http://www.w3.org/2005/Atom'>
+          <entry><id>https://arxiv.org/abs/2401.10000</id><title>A related paper</title></entry>
+        </feed>"""
+        title_response = MagicMock()
+        title_response.status_code = 200
+        title_response.text = """<feed xmlns='http://www.w3.org/2005/Atom'>
+          <entry><id>https://arxiv.org/abs/1706.03762</id><title>Attention Is All You Need</title></entry>
+        </feed>"""
+        with patch.object(spider, "_api_get", side_effect=[response, title_response]) as fetch:
+            rows = spider.api_search("arxiv", "Attention Is All You Need", 1)
+        self.assertEqual(fetch.call_args.kwargs["params"]["search_query"], 'ti:"Attention Is All You Need"')
+        self.assertEqual([row["title"] for row in rows], ["Attention Is All You Need"])
+
     def test_pubmed_api_parser_reads_abstract_and_pmc_pdf(self):
         class Response:
             def __init__(self, text=None, payload=None):
@@ -291,33 +325,32 @@ class AcademicSpiderTests(unittest.TestCase):
           <Journal><JournalIssue><PubDate><Year>2025</Year></PubDate></JournalIssue></Journal>
         </Article></MedlineCitation><PubmedData><ArticleIdList>
           <ArticleId IdType='pmc'>PMC123</ArticleId></ArticleIdList></PubmedData>
-        </PubmedArticle></PubmedArticleSet>"""
+        </PubmedArticle><PubmedArticle><MedlineCitation>
+          <PMID>43</PMID><Article><ArticleTitle>Later journal issue</ArticleTitle>
+          <Journal><JournalIssue><PubDate><Year>2026</Year></PubDate></JournalIssue></Journal>
+        </Article></MedlineCitation></PubmedArticle></PubmedArticleSet>"""
         session = MagicMock()
         session.get.side_effect = [
-            Response(payload={"esearchresult": {"idlist": ["42"]}}),
+            Response(payload={"esearchresult": {"count": "1000", "webenv": "history", "querykey": "1"}}),
             Response(text=xml),
         ]
         with patch.object(spider.requests, "Session", return_value=session):
-            rows = spider.api_search("pubmed", "artificial intelligence", 5)
-        self.assertEqual(rows[0]["title"], "AI study")
+            rows = spider.api_search("pubmed", "artificial intelligence", 1000, "2024", "2025")
+        self.assertEqual(session.get.call_args.kwargs["params"], {
+            "db": "pubmed", "WebEnv": "history", "query_key": "1", "retmax": 1000, "retmode": "xml",
+        })
+        self.assertEqual([row["title"] for row in rows], ["AI study"])
         self.assertIn("BACKGROUND: Context", rows[0]["abstract"])
         self.assertIn("PMC123", rows[0]["pdf_url"])
 
-    def test_semantic_scholar_api_parser_reads_open_access_and_citations(self):
-        response = MagicMock()
-        response.raise_for_status.return_value = None
-        response.json.return_value = {"data": [{
-            "title": "Semantic paper", "url": "https://www.semanticscholar.org/paper/x",
-            "authors": [{"name": "Alice"}], "year": 2024,
-            "abstract": "A useful abstract", "citationCount": 12,
-            "venue": "Journal", "openAccessPdf": {"url": "https://example.test/x.pdf"},
-        }]}
-        session = MagicMock()
-        session.get.return_value = response
-        with patch.object(spider.requests, "Session", return_value=session):
-            rows = spider.api_search("semantic-scholar", "artificial intelligence", 5)
-        self.assertEqual(rows[0]["citation_count"], 12)
-        self.assertEqual(rows[0]["pdf_url"], "https://example.test/x.pdf")
+    def test_quick_pubmed_lookup_reports_timeout_without_retrying(self):
+        with patch.object(spider.requests, "Session") as session:
+            get = session.return_value.get
+            get.side_effect = spider.requests.exceptions.Timeout("Fixture timeout")
+            with self.assertRaisesRegex(spider._ApiQueryError, "Fixture timeout"):
+                spider.api_search("pubmed", "artificial intelligence", 1000, quick=True)
+        get.assert_called_once()
+        self.assertEqual(get.call_args.kwargs["timeout"], 12)
 
     def test_a_throttled_request_waits_as_long_as_the_service_asked(self):
         # Retry-After is the service naming the interval it wants.  Sleeping
@@ -379,60 +412,6 @@ class AcademicSpiderTests(unittest.TestCase):
         with patch.object(spider.time, "sleep") as sleep:
             spider._api_get(session, "https://api.test/x", {})
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [2.0, 4.0])
-
-    @unittest.skipIf(spider.requests is None, "requests 未安装")
-    def test_a_key_rides_on_every_request_once_it_is_configured(self):
-        session = MagicMock()
-        with patch.object(spider.requests, "Session", return_value=session), \
-                patch.object(spider.runtime, "SEMANTIC_SCHOLAR_API_KEY", "s2-key"):
-            spider._api_session()
-        session.headers.__setitem__.assert_any_call("x-api-key", "s2-key")
-
-    @unittest.skipIf(spider.requests is None, "requests 未安装")
-    def test_no_key_means_no_key_header(self):
-        # Anonymous access is still allowed, so an empty key must not send an
-        # empty header -- the service would reject it as malformed.
-        session = MagicMock()
-        with patch.object(spider.requests, "Session", return_value=session), \
-                patch.object(spider.runtime, "SEMANTIC_SCHOLAR_API_KEY", ""):
-            spider._api_session()
-        session.headers.__setitem__.assert_not_called()
-
-    def test_a_rejected_key_is_not_reported_as_working(self):
-        # A 403 means the service refused the key; reporting that as usable
-        # would send the user looking for a fault on the site's side.
-        response = MagicMock()
-        response.status_code = 403
-        session = MagicMock()
-        session.get.return_value = response
-        with patched("_api_session", return_value=session), \
-                patch.object(spider.runtime, "SEMANTIC_SCHOLAR_API_KEY", "bad-key"):
-            ok, detail = spider._check_semantic_scholar_credentials()
-        self.assertFalse(ok)
-        self.assertIn("key 无效", detail)
-
-    def test_the_credential_check_exits_nonzero_when_a_route_is_blocked(self):
-        args = type("Args", (), {"profile": None, "attach": None})()
-        with patch.object(spider, "_check_semantic_scholar_credentials",
-                          return_value=(False, "匿名被限流")), \
-                patch.object(spider, "_check_session_site_credentials",
-                             side_effect=AssertionError("不访问机构库")):
-            self.assertEqual(spider.check_credentials(args), 1)
-
-    def test_the_credential_check_exits_zero_when_every_route_works(self):
-        args = type("Args", (), {"profile": "somewhere", "attach": None})()
-        with patch.object(spider, "_check_semantic_scholar_credentials",
-                          return_value=(True, "API key 请求成功")), \
-                patch.object(spider, "_check_session_site_credentials",
-                             side_effect=AssertionError("不访问机构库")):
-            self.assertEqual(spider.check_credentials(args), 0)
-
-    def test_the_credential_check_does_not_demand_a_keyword(self):
-        # It answers a question about the account, so requiring --keyword first
-        # would make the mode look like it needed one.
-        with patch.object(spider, "check_credentials", return_value=0) as check:
-            self.assertEqual(spider.main(["--check-credentials"]), 0)
-        self.assertEqual(check.call_count, 1)
 
     def test_extract_does_not_emit_pdf_attachment_as_a_separate_paper(self):
         driver = MagicMock()

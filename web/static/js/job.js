@@ -10,7 +10,7 @@ import { locale, t } from "./i18n.js";
 import { $, $$, setDisabled, setHidden, setText } from "./dom.js";
 import { api } from "./api.js";
 import { fmtTime } from "./format.js";
-import { searchRunning, state } from "./store.js";
+import { canStartSearch, state } from "./store.js";
 import { appendLines, logError, logText, writeLog } from "./log.js";
 import { toast } from "./ui.js";
 import {
@@ -29,14 +29,19 @@ export const STATE_TEXT = {
 
 /* ── 运行状态 ───────────────────────────────────────────────────────── */
 
-export function updateSearchButton() {
+export function updateQueryButton() {
   const button = $("search-btn");
-  const running = searchRunning();
-  setDisabled(button, running);
+  setDisabled(button, !canStartSearch($("topic").value.trim()));
+  setText(button, t("检索"));
+}
+
+export function updateSearchButton() {
+  updateQueryButton();
   updateExportRecordButton();
   renderSearchOutcome();
-  for (const example of $$("[data-help-example], [data-history-query]")) setDisabled(example, running);
-  setText(button, running ? t("检索中…") : t("检索"));
+  for (const example of $$("[data-help-example], [data-history-query]")) {
+    setDisabled(example, !canStartSearch(example.textContent.trim()));
+  }
 }
 
 export function setRunning(running, job) {
@@ -45,7 +50,7 @@ export function setRunning(running, job) {
   setHidden($("elapsed-pill"), !running);
   if (running) setHidden($("search-results-section"), false);
   if (!state.apiSearchRunning && $("search-status")) {
-    setSearchProgress(running ? t("正在搜索…") : "");
+    setSearchProgress(running ? "正在搜索…" : "");
   }
 
   clearInterval(state.timer);
@@ -241,7 +246,7 @@ async function finish(status) {
       if (status === "done" && !state.apiSearchRunning) {
         const rows = state.results?.rows || [];
         const pdfs = rows.filter((row) => row.pdf_url).length;
-        setSearchProgress(rows.length ? t("找到 {0} 条论文 · {1} 条有 PDF", rows.length, pdfs) : "");
+        setSearchProgress(rows.length ? "找到 {0} 条论文 · {1} 条有 PDF" : "", rows.length, pdfs);
       }
     } catch (error) {
       if (state.searchMeta?.browser !== browser || state.jobId !== jobId) return;

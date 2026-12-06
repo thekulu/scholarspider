@@ -33,6 +33,8 @@ from urllib.parse import quote, quote_plus, urlencode, urljoin, urlparse
 # `_year_of` 和 `_CQVIP_SORT_SELECTOR` 时 22 条失败，ruff 的 F821 只报出 3 条，
 # 剩下的（tests 里 `spider._bibtex_key` 这类）要跑完测试才现形。
 from spider import __version__ as __version__  # noqa: F401 - re-exported for --version
+from spider import download as download_module
+from spider import fallback as fallback_module
 from spider import runtime as runtime  # noqa: F401 - 活全局的归属模块
 from spider.cnki import (  # noqa: F401 - 再导出，主程序是唯一入口
     CNKI_CITATION_TIMEOUT,
@@ -98,7 +100,6 @@ from spider.exporter import (  # noqa: F401
     export_records,
 )
 from spider.fallback import (  # noqa: F401 - 再导出，主程序是唯一入口
-    SEMANTIC_SCHOLAR_SEARCH_URL,
     _api_get,
     _api_session,
     _crossref_doi,
@@ -156,7 +157,7 @@ from spider.runtime import (  # noqa: F401 - 再导出，主程序是唯一入�
     OPENALEX_SEARCH,
     OPENALEX_SEARCH_SIZE,
     OPENALEX_WORK,
-    SITE_ALIASES,
+    SITE_ALIASES,  # noqa: F401 - compatibility export
     SITE_CARD_FIELD_SELECTORS,
     SITE_PROFILES,
     SITE_RESULT_SELECTORS,
@@ -178,6 +179,7 @@ from spider.runtime import (  # noqa: F401 - 再导出，主程序是唯一入�
     pace,
     safe_name,
 )
+from spider.search.results import FIRST_SEARCH_YEAR, STARTUP_YEAR, valid_year_range
 from spider.slider import (  # noqa: F401 - 再导出，主程序是唯一入口
     _decode_data_image,
     estimate_slider_offset,
@@ -248,26 +250,16 @@ def _institutional_site(name: str) -> bool:
 
 def selected_sites(names: str | None) -> list[tuple[str, str]]:
     if not names or names.strip().lower() == "all":
-        return [(name, url) for name, url in SITES.items() if not _institutional_site(name)]
+        return [(name, SITES[name]) for name in API_PARSERS]
     result = []
     for name in (part.strip() for part in names.split(",")):
-        host = urlparse(name).hostname if name.lower().startswith(("http://", "https://")) else ""
+        name = name.lower()
+        host = urlparse(name).hostname if name.startswith(("http://", "https://")) else ""
         if _institutional_site(name) or (host and _institutional_site(host)):
             raise SystemExit(console_text("机构订阅库已停用，请选择公开学术来源"))
-        alias = SITE_ALIASES.get(name.lower().rstrip("/"))
-        if alias:
-            result.append((alias, SITES[alias]))
-        elif name.startswith("http://") or name.startswith("https://"):
-            # A full CNKI URL should still use the CNKI-specific extraction,
-            # ranking, and PDF workflow rather than the generic link parser.
-            host = (urlparse(name).hostname or "").lower()
-            result.append((SITE_ALIASES.get(host, name), name))
-        elif name in SITES:
-            result.append((name, SITES[name]))
-        else:
-            choices = ", ".join(name for name in (*SITES, *SITE_ALIASES)
-                                if not _institutional_site(name))
-            raise SystemExit(console_text("未知站点: %s; 可选: %s", name, choices))
+        if name not in API_PARSERS:
+            raise SystemExit(console_text("自动检索仅使用公开学术接口。可选：%s", ", ".join(API_PARSERS)))
+        result.append((name, SITES[name]))
     return result
 
 
@@ -303,7 +295,6 @@ SITE_HEAD_SELECTORS = {
     "google-scholar": ("div.gs_ri h3 a", "h3.gs_rt a"),
     "pubmed": ("article.full-docsum a.docsum-title", "a.docsum-title"),
     "arxiv": ("li.arxiv-result p.title a", "li.arxiv-result a[href*='/abs/']"),
-    "semantic-scholar": ("a[data-test-id='title-link']", "a[href*='/paper/']"),
 }
 
 
@@ -975,6 +966,8 @@ class _ApiQueryError(RuntimeError):
 
 def _parse_arxiv_rows(keyword: str, limit: int, year_from: str = "", year_to: str = "",
                       *, title_only: bool = False, quick: bool = False) -> list[dict]:
+    from spider.search.results import title_key
+
     session = _api_session()
     if session is None:
         raise _ApiQueryError("缺少 requests 依赖")
@@ -984,7 +977,7 @@ def _parse_arxiv_rows(keyword: str, limit: int, year_from: str = "", year_to: st
         response = _api_get(
             session,
             "https://export.arxiv.org/api/query",
-            params={"search_query": query, "start": 0, "max_results": limit,
+            params={"search_query": query, "start": 0, "max_results": limit if title_only else max(limit, 30),
                     "sortBy": "relevance", "sortOrder": "descending"},
             **({"timeout": 8, "attempts": 1} if quick else {"timeout": 20}),
         )
@@ -1023,42 +1016,58 @@ def _parse_arxiv_rows(keyword: str, limit: int, year_from: str = "", year_to: st
             "pdf_url": pdf_url or url.replace("/abs/", "/pdf/") + ".pdf",
             "status": "found", "source": "arxiv-api", "query": keyword,
         })
+    # arXiv may put other papers that mention a title ahead of the exact paper.
+    target = title_key(keyword)
+    rows.sort(key=lambda row: title_key(row["title"]) != target)
+    if (not title_only and limit < 30 and len(term.split()) >= 4
+            and (not rows or title_key(rows[0]["title"]) != target)):
+        try:
+            title_rows = _parse_arxiv_rows(keyword, 5, year_from, year_to, title_only=True, quick=True)
+        except _ApiQueryError as error:
+            LOG.debug("arXiv 题名复查失败: %s", error)
+        else:
+            if title_rows and title_key(title_rows[0]["title"]) == target:
+                rows.insert(0, title_rows[0])
     return rows[:limit]
 
 
-def _pubmed_search_params(keyword: str, limit: int, year_from: str, year_to: str) -> dict:
+def _pubmed_search_params(keyword: str, year_from: str, year_to: str) -> dict:
     """PubMed's own date filter.
 
     ``datetype=pdat`` is the publication date, which is what a reader means by
     "papers from 2020"; the default would filter on the entry date and return
     old papers newly indexed.
     """
-    params = {"db": "pubmed", "term": keyword, "retmode": "json", "retmax": limit}
+    params = {"db": "pubmed", "term": keyword, "retmode": "json", "retmax": 0, "usehistory": "y"}
     if year_from or year_to:
         params.update({"datetype": "pdat",
                        "mindate": year_from or "1900", "maxdate": year_to or "3000"})
     return params
 
 
-def _parse_pubmed_rows(keyword: str, limit: int, year_from: str = "", year_to: str = "") -> list[dict]:
+def _parse_pubmed_rows(keyword: str, limit: int, year_from: str = "", year_to: str = "",
+                       *, quick: bool = False) -> list[dict]:
     session = _api_session()
     if session is None:
         raise _ApiQueryError("缺少 requests 依赖")
+    request_options = {"timeout": 12, "attempts": 1} if quick else {"timeout": 20}
     try:
         search = _api_get(
             session,
             "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
-            params=_pubmed_search_params(keyword, limit, year_from, year_to),
-            timeout=20,
+            params=_pubmed_search_params(keyword, year_from, year_to),
+            **request_options,
         )
-        ids = search.json().get("esearchresult", {}).get("idlist", [])
-        if not ids:
+        result = search.json()["esearchresult"]
+        if int(result["count"]) == 0:
             return []
+        # The history handle keeps the EFetch URL short even for broad searches.
         details = _api_get(
             session,
             "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
-            params={"db": "pubmed", "id": ",".join(ids), "retmode": "xml"},
-            timeout=20,
+            params={"db": "pubmed", "WebEnv": result["webenv"], "query_key": result["querykey"],
+                    "retmax": limit, "retmode": "xml"},
+            **request_options,
         )
         root = ET.fromstring(details.text)
     except (OSError, ValueError, ET.ParseError, requests.RequestException) as exc:
@@ -1107,64 +1116,15 @@ def _parse_pubmed_rows(keyword: str, limit: int, year_from: str = "", year_to: s
             "pdf_url": pdf_url, "status": "found", "source": "pubmed-eutils",
             "query": keyword,
         })
-    return rows[:limit]
-
-
-def _semantic_scholar_params(keyword: str, limit: int, year_from: str, year_to: str,
-                             fields: str) -> dict:
-    """Semantic Scholar's own year range, as ``year=2020-2025``.
-
-    An empty side is written as an open end (``2020-`` / ``-2020``) rather than
-    omitted, because that is the syntax this API documents for a half range.
-    """
-    params = {"query": keyword, "limit": limit, "fields": fields}
+    # PubMed can match an online-first date even when the displayed issue is later.
     if year_from or year_to:
-        params["year"] = f"{year_from}-{year_to}"
-    return params
-
-
-def _parse_semantic_scholar_rows(keyword: str, limit: int,
-                                 year_from: str = "", year_to: str = "") -> list[dict]:
-    session = _api_session()
-    if session is None:
-        raise _ApiQueryError("缺少 requests 依赖")
-    fields = "title,authors,year,publicationDate,abstract,citationCount,venue,url,openAccessPdf,externalIds"
-    try:
-        response = _api_get(
-            session,
-            SEMANTIC_SCHOLAR_SEARCH_URL,
-            params=_semantic_scholar_params(keyword, limit, year_from, year_to, fields),
-            timeout=20,
-        )
-        data = response.json().get("data", [])
-    except (OSError, ValueError, requests.RequestException) as exc:
-        raise _ApiQueryError(str(exc)) from exc
-    rows = []
-    for item in data:
-        title = " ".join((item.get("title") or "").split())
-        url = item.get("url") or ""
-        if not title or not url:
-            continue
-        authors = ", ".join(
-            author.get("name", "") for author in item.get("authors") or [] if author.get("name")
-        )
-        oa = item.get("openAccessPdf") or {}
-        rows.append({
-            "site": "semantic-scholar", "title": title, "url": url,
-            "authors": authors, "date": item.get("publicationDate") or str(item.get("year") or ""),
-            "abstract": " ".join((item.get("abstract") or "").split()),
-            "citation_count": int(item.get("citationCount") or 0),
-            "quality_tags": ", ".join(filter(None, [item.get("venue"), "Semantic Scholar"])),
-            "pdf_url": oa.get("url", ""), "status": "found",
-            "source": "semantic-scholar-api", "query": keyword,
-        })
+        rows = [row for row in rows if _row_in_year_range(row, year_from, year_to)]
     return rows[:limit]
 
 
 API_PARSERS = {
     "arxiv": _parse_arxiv_rows,
     "pubmed": _parse_pubmed_rows,
-    "semantic-scholar": _parse_semantic_scholar_rows,
 }
 
 
@@ -1175,7 +1135,7 @@ def api_search(site: str, keyword: str, limit: int,
     if not parser:
         return []
     options = {"title_only": True} if title_only and site == "arxiv" else {}
-    if quick and site == "arxiv":
+    if quick and site in {"arxiv", "pubmed"}:
         options["quick"] = True
     rows = parser(keyword, limit, year_from, year_to, **options)
     if rows:
@@ -1322,8 +1282,7 @@ def _skip_seen_rows(rows: list[dict], site: str) -> list[dict]:
     feature must not turn a working run into a broken one.
 
     Both the API branch and the browser branch call this: leaving the API sites
-    out made --skip-seen silently do nothing for arxiv, pubmed and
-    semantic-scholar, which is worse than not offering it.
+    out made --skip-seen silently do nothing for arXiv and PubMed.
     """
     if not rows or spider_index is None:
         return rows
@@ -1745,9 +1704,8 @@ def recover_api_rows(driver, rows: list[dict], args, output: Path,
                      site: str, keyword: str) -> int:
     """Recover API records that carried no downloadable full text.
 
-    PubMed only publishes a PDF when the record has a PMC id, and an arXiv or
-    Semantic Scholar link can still be refused, so an interface site produces
-    exactly the papers the fallback sites and the open-access lookup exist for.
+    PubMed records can lack a PMC ID, and an arXiv PDF link can fail, so
+    either API can return papers that need open-access lookup.
     Without this the API branch dropped them silently: nothing reached
     unfinished.jsonl, and no recovery was attempted.
 
@@ -1777,6 +1735,8 @@ def recover_api_rows(driver, rows: list[dict], args, output: Path,
 
 
 def crawl_one(site, template, keyword, args, output, driver=None):
+    if getattr(args, "public_only", False) and (site not in API_PARSERS or getattr(args, "browser_only", False)):
+        raise _BrowserQueryError(console_text("自动检索仅使用公开学术接口。可选：%s", ", ".join(API_PARSERS)))
     if is_local_lab_url(template):
         return int(solve_local_lab(template))
     # Prefer the stable public API where the provider exposes the same corpus.
@@ -1835,7 +1795,8 @@ def crawl_one(site, template, keyword, args, output, driver=None):
         session = _api_session()
         downloaded = 0
         for row in api_rows:
-            result = download_pdf(row, output, session, timeout=args.download_timeout)
+            options = {"public_only": True} if getattr(args, "public_only", False) else {}
+            result = download_pdf(row, output, session, timeout=args.download_timeout, **options)
             downloaded += result.get("status") == "downloaded"
             if downloaded >= args.limit:
                 break
@@ -2003,35 +1964,6 @@ def crawl_one(site, template, keyword, args, output, driver=None):
                 driver.quit()
             except WebDriverException:
                 pass
-
-
-def _check_semantic_scholar_credentials() -> tuple[bool, str]:
-    """One request against the API site; report what the service said.
-
-    A key does not widen the limit (the published introductory rate is 1 RPS,
-    below the anonymous shared pool); it makes the quota exclusive.  What this
-    checks is that the service accepts us at all, and names which mode answered.
-    """
-    session = _api_session()
-    if session is None:
-        return False, "requests 未安装"
-    url = SEMANTIC_SCHOLAR_SEARCH_URL
-    params = {"query": "deep learning", "limit": 1, "fields": "title"}
-    try:
-        response = session.get(url, params=params, timeout=20)
-    except requests.RequestException as exc:
-        return False, f"网络请求失败: {exc}"
-    mode = "API key" if runtime.SEMANTIC_SCHOLAR_API_KEY else "匿名"
-    if response.status_code == 200:
-        try:
-            total = response.json().get("total")
-        except ValueError:
-            total = None
-        return True, f"{mode}请求成功（命中 {total} 条）"
-    if response.status_code in {401, 403}:
-        return False, (f"{mode}被拒绝（HTTP {response.status_code}）"
-                       + ("：key 无效或已撤销" if runtime.SEMANTIC_SCHOLAR_API_KEY else ""))
-    return False, f"{mode}返回 HTTP {response.status_code}"
 
 
 def _check_session_site_credentials(site: str, profile: str | None,
@@ -2221,16 +2153,9 @@ def apply_config_defaults(parser, argv) -> None:
         LOG.info("已从 %s 读取 %s 项默认值", path, len(settings))
 
 
-def check_credentials(args) -> int:
-    """Check access to the public Semantic Scholar API."""
-    ok, detail = _check_semantic_scholar_credentials()
-    print(f"[{console_text('可用' if ok else '不可用')}] Semantic Scholar API: {console_text(detail)}")
-    return 0 if ok else 1
-
-
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv[:1] and argv[0] in ("search", "history", "library"):
+    if argv[:1] and argv[0] in ("search", "history", "library", "strategy"):
         from web.search_cli import main as search_main
 
         return search_main(argv)
@@ -2279,23 +2204,16 @@ def main(argv=None):
                         help=console_text("运行结束后顺着已收集论文的参考文献，再多下 N 篇开放获取全文（走 OpenAlex）"))
     parser.add_argument("--order-by-history", action="store_true",
                         help=console_text("配合 --index：回退站点按历史成功率排序，而不是固定顺序"))
-    parser.add_argument("--probe-sites", action="store_true",
-                        help=console_text("只加载每个站点并统计它提供了哪些控件（搜索/排序/筛选），不抓取"))
+    parser.add_argument("--probe-sites", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--config", metavar="FILE", default="",
                         help=console_text("从 TOML 文件读取默认值。命令行参数优先。"))
-    parser.add_argument("--browser-only", action="store_true",
-                        help=console_text("禁用 arXiv/PubMed/Semantic Scholar API，强制使用浏览器"))
+    parser.add_argument("--browser-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-pdf", action="store_true")
-    parser.add_argument("--headed", action="store_true", help=console_text("显示浏览器；默认无头运行"))
-    parser.add_argument("--close-browser", action="store_true", help=console_text("任务结束时关闭可见浏览器"))
-    parser.add_argument("--keep-browser", action="store_true", help=console_text("任务结束后保留浏览器；默认自动退出"))
-    parser.add_argument("--attach", metavar="HOST:PORT", help=console_text("连接已经启动的 Edge，例如 127.0.0.1:9222"))
-    parser.add_argument("--profile", metavar="DIR",
-                        help=console_text("Edge 用户数据目录；在 --headed 下登录一次，cookie 之后长期有效"))
-    parser.add_argument("--s2-api-key", metavar="KEY",
-                        help=console_text("Semantic Scholar API key，等价于设置环境变量 S2_API_KEY"))
-    parser.add_argument("--check-credentials", action="store_true",
-                        help=console_text("检查 Semantic Scholar 公开 API 的可用性"))
+    parser.add_argument("--headed", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--close-browser", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--keep-browser", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--attach", metavar="HOST:PORT", help=argparse.SUPPRESS)
+    parser.add_argument("--profile", metavar="DIR", help=argparse.SUPPRESS)
     parser.add_argument("--index", metavar="FILE", default="",
                         help=console_text("本地 SQLite 索引：跨运行记下见过的论文与各站点成功率（省略则不建索引）"))
     parser.add_argument("--skip-seen", action="store_true",
@@ -2318,23 +2236,11 @@ def main(argv=None):
     apply_config_defaults(parser, argv)
     args = parser.parse_args(argv)
     args.public_only = True
-    # The key has to be in place before anything asks the API site a question,
-    # and --check-credentials asks exactly that, so it is resolved first.
-    if args.s2_api_key:
-        runtime.SEMANTIC_SCHOLAR_API_KEY = args.s2_api_key.strip()
-        LOG.info("已从命令行启用 Semantic Scholar API key")
-    if args.probe_sites:
-        # Like --check-credentials, this answers a question about the sites
-        # rather than fetching a keyword, so it must not require one.
-        return probe_sites(args)
+    if args.probe_sites or args.browser_only:
+        parser.error(console_text("自动检索仅使用公开学术接口。可选：%s", ", ".join(API_PARSERS)))
     if args.export_existing:
         # Same reasoning: the run it exports from already happened.
         return export_existing(args)
-    if args.check_credentials:
-        # Deliberately ahead of the keyword requirement: this mode answers a
-        # question about the account, and asking for a keyword first would make
-        # it look like it needed one.
-        return check_credentials(args)
     if args.min_interval and args.min_interval > 0:
         runtime.SITE_MIN_INTERVAL = float(args.min_interval)
         LOG.info("同一站点两次请求之间至少间隔 %.1f 秒", runtime.SITE_MIN_INTERVAL)
@@ -2366,14 +2272,11 @@ def main(argv=None):
     args.fallback_sites = () if args.no_fallback else tuple(
         site.strip() for site in (args.fallback_sites or "").split(",") if site.strip())
     args.oa_fallback = not args.no_oa_fallback
-    # Compare as plain strings: two four-digit years order correctly, and
-    # rejecting anything else keeps a stray "2020-2024" from silently matching
-    # every year.
-    for name in ("year_from", "year_to"):
-        value = str(getattr(args, name) or "").strip()
-        if value and not re.fullmatch(r"(?:19|20)\d{2}", value):
-            parser.error(console_text("%s 需要 4 位年份，例如 2020", "--" + name.replace("_", "-")))
-        setattr(args, name, value)
+    args.year_from = str(args.year_from or "").strip()
+    args.year_to = str(args.year_to or "").strip()
+    if not valid_year_range((args.year_from, args.year_to)):
+        parser.error(console_text("起止年份须在 %s 至 %s 之间，且起始年份不能晚于截止年份",
+                                  FIRST_SEARCH_YEAR, STARTUP_YEAR))
     if args.attach:
         args.headed, args.headless = True, False
     else:
@@ -2381,24 +2284,6 @@ def main(argv=None):
     output = Path(args.output).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     items = selected_sites(args.sites)
-    # CNKI answers a headless browser with a page that has no result table in
-    # it: same keyword, one minute apart, headless returned a 147,535-byte shell
-    # whose #gridTable never appeared in 70 seconds, while headed rendered
-    # 273,506 bytes and 20 linked rows in 8.  The other headless-only difference
-    # (images blocked) was tested separately and changed nothing.  CNKI is also
-    # the fallback of first resort for Chinese papers, and every Chinese site
-    # that would route there needs a visible session anyway, so switching the
-    # whole run is enough to keep both the site and its safety net.  A window
-    # appearing uninvited is alarming, hence the line that says why.
-    if args.headless and not args.attach and any(name == "cnki" for name, _ in items):
-        LOG.warning("CNKI 不向无头浏览器返回结果表，本次运行改用显示窗口（等同 --headed）")
-        args.headed, args.headless = True, False
-    # Keep one visible session for inspection. For multiple visible sites,
-    # close each completed session to avoid accumulating desktop windows.
-    args.keep_browser = args.headed and args.keep_browser and not args.close_browser
-
-    # A visible/attached browser is deliberately single-threaded and reused
-    # by the selected site loop, preventing repeated desktop popups.
     outcomes = []
 
     def record(site, keyword, count=None, error=None):
@@ -2412,25 +2297,13 @@ def main(argv=None):
                          "error": str(error) if error is not None else ""})
 
     if args.headed:
-        try:
-            shared_driver = make_driver(output, args.headless, args.attach,
-                                        proxy_bypass_from_args(args),
-                                        profile=args.profile)
-        except RuntimeError as exc:
-            parser.error(console_text(exc))
-        try:
-            for keyword in args.keywords:
-                for item in items:
-                    try:
-                        record(item[0], keyword, crawl_one(*item, keyword, args, output, shared_driver))
-                    except (_ApiQueryError, _BrowserQueryError) as exc:
-                        record(item[0], keyword, error=exc)
-        finally:
-            if not args.keep_browser and not args.attach:
+        # Preserve the serial ordering of commands that used the old flag.
+        for keyword in args.keywords:
+            for item in items:
                 try:
-                    shared_driver.quit()
-                except WebDriverException:
-                    pass
+                    record(item[0], keyword, crawl_one(*item, keyword, args, output, None))
+                except (_ApiQueryError, _BrowserQueryError) as exc:
+                    record(item[0], keyword, error=exc)
     else:
         with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
             # Keep the site and keyword beside each future.  as_completed yields
@@ -2453,8 +2326,7 @@ def main(argv=None):
     if getattr(args, "expand_citations", 0):
         session = _api_session()
         seeds = collect_run_rows(output)
-        expanded = expand_citations(seeds, output, session,
-                                    args.expand_citations)
+        expanded = expand_citations(seeds, output, session, args.expand_citations, public_only=True)
         if expanded:
             # Only the new rows: persist_rows appends, and the seeds are already
             # in the file this read them from.
@@ -2474,21 +2346,17 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    # The return value carries a result for the one mode that has one
-    # (--check-credentials).  Dropping it made that mode always exit 0, so a
-    # script gating on it could never tell a blocked route from a working one.
     raise SystemExit(main())
 
 
-# 这两个名字的**归属是 spider.runtime**，不能在门面上再绑一份值——那是快照，
-# main() 改了写的一方、读的一方还在用旧值，表现是「命令行参数静默失效」。
-# __getattr__ 让 `import academic_spider as spider; spider.SEMANTIC_SCHOLAR_API_KEY`
-# 每次读到的都是当前值；要**写**请写 `spider.runtime.SEMANTIC_SCHOLAR_API_KEY`
-# （`tests/test_packaging.py::LiveGlobalTests` 锁着这条）。
-_LIVE_GLOBALS = frozenset({"SEMANTIC_SCHOLAR_API_KEY", "SITE_MIN_INTERVAL"})
+_LIVE_GLOBALS = frozenset({"SITE_MIN_INTERVAL"})
 
 
 def __getattr__(name):
     if name in _LIVE_GLOBALS:
         return getattr(runtime, name)
+    if name in {"_ARXIV_PDF_LOCK", "_ARXIV_PDF_NEXT", "_request_arxiv_pdf"}:
+        return getattr(download_module, name)
+    if name in {"_ARXIV_API_LOCK", "_ARXIV_API_NEXT", "_request_arxiv_api"}:
+        return getattr(fallback_module, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

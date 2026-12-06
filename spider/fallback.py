@@ -6,9 +6,8 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
+from threading import Lock
 from urllib.parse import quote, urlparse
-
-from . import runtime
 
 try:
     from selenium import webdriver
@@ -56,25 +55,20 @@ from .runtime import (
 )
 from .util import LOG
 
-# The endpoint is a constant rather than a literal so it can be pointed at a
-# local stand-in.  The three credential-gated routes cannot be exercised
-# without an entitlement, so the only way to test the key header and the
-# response parsing is to answer them locally; see tests/fake_sites.py.
-SEMANTIC_SCHOLAR_SEARCH_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
+_ARXIV_API_LOCK = Lock()
+_ARXIV_API_NEXT = 0.0
+
+
+def _request_arxiv_api(session, url: str, params: dict, timeout: int):
+    global _ARXIV_API_NEXT
+    with _ARXIV_API_LOCK:
+        time.sleep(max(0.0, _ARXIV_API_NEXT - time.monotonic()))
+        _ARXIV_API_NEXT = time.monotonic() + 3
+        return session.get(url, params=params, timeout=timeout)
 
 
 def _api_get(session, url: str, params: dict, timeout: int = 20, attempts: int = 4):
     """GET an API endpoint, backing off when the service rate-limits.
-
-    Semantic Scholar throttles anonymous callers from a pool shared by every
-    unauthenticated request, and answers 429 while that pool is under pressure
-    -- measured here as three 429s inside eight seconds for a single keyword.
-
-    A key does not raise the ceiling.  The published introductory limit for a
-    key is **1 request per second**, which is lower than the anonymous pool's
-    headline rate; what it buys is a quota that no other caller can consume,
-    not a bigger one.  Either way the retries below are what turn a transient
-    throttle into a normal result instead of an empty keyword.
 
     **一个主机被限流到放弃之后，整次运行不再问它**（`_THROTTLED_HOSTS`）。
     浏览器腿早有 `args.unreachable_sites` 做同一件事；API 腿缺了这一层，于是
@@ -93,7 +87,8 @@ def _api_get(session, url: str, params: dict, timeout: int = 20, attempts: int =
     last_error = None
     for attempt in range(attempts):
         try:
-            response = session.get(url, params=params, timeout=timeout)
+            response = (_request_arxiv_api(session, url, params, timeout) if host == "export.arxiv.org"
+                        else session.get(url, params=params, timeout=timeout))
         except requests.RequestException as exc:
             last_error = exc
             if attempt + 1 >= attempts:
@@ -128,8 +123,6 @@ def _api_session():
         "User-Agent": "scholarspider/1.0 (academic metadata client)",
         "Accept": "application/json, application/xml, text/xml;q=0.9, */*;q=0.8",
     })
-    if runtime.SEMANTIC_SCHOLAR_API_KEY:
-        session.headers["x-api-key"] = runtime.SEMANTIC_SCHOLAR_API_KEY
     return session
 
 
@@ -249,7 +242,7 @@ def driver_alive(driver) -> bool:
     return True
 
 
-def expand_citations(rows, output: Path, session, limit: int) -> list[dict]:
+def expand_citations(rows, output: Path, session, limit: int, *, public_only: bool = False) -> list[dict]:
     """Download open-access full texts of the works the collected rows cite.
 
     A literature review is built by following references, not by asking one
@@ -321,7 +314,8 @@ def expand_citations(rows, output: Path, session, limit: int) -> list[dict]:
             "quality_tags": "OpenAlex 引文", "pdf_url": pdf_url,
             "status": "found", "recovered_by": "citation-graph",
         }
-        fetched = download_pdf(row, output, session, timeout=60)
+        options = {"public_only": True} if public_only else {}
+        fetched = download_pdf(row, output, session, timeout=60, **options)
         if _pdf_ok(fetched):
             downloaded.append(dict(fetched, status="open-access",
                                    recovered_by="citation-graph"))
@@ -362,8 +356,10 @@ def open_access_download(rows: list[dict], args, output: Path, driver=None) -> l
         # readable as "the copy exists but refused us", not "nothing was tried".
         LOG.info("[开放获取] 找到合法副本，尝试下载: %s -> %s", title, oa_url)
         probe = dict(row, pdf_url=oa_url)
-        result = download_pdf(probe, output, session, timeout=args.download_timeout)
-        if not _pdf_ok(result) and driver_alive(driver):
+        public_only = getattr(args, "public_only", False)
+        options = {"public_only": True} if public_only else {}
+        result = download_pdf(probe, output, session, timeout=args.download_timeout, **options)
+        if not public_only and not _pdf_ok(result) and driver_alive(driver):
             # The copy is behind a bot filter rather than a paywall: let the
             # browser reach the page and Edge fetch the file the page names.
             result = _open_access_via_browser(driver, output, probe, oa_url, args)

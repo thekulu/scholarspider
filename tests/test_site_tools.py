@@ -116,6 +116,15 @@ def test_download_pdf_records_an_http_error(tmp_path):
     assert result["status"] == "http_error: 403"
 
 
+def test_public_batch_download_keeps_pmc_and_publisher_links_without_fetching(tmp_path):
+    for url in ("https://pmc.ncbi.nlm.nih.gov/articles/PMC1234/pdf/",
+                "https://publisher.example/articles/a.pdf"):
+        row = {"title": "A paper", "url": url, "pdf_url": url}
+        result = spider.download_pdf(row, tmp_path, _Session(), public_only=True)
+        assert result["status"] == "link_only"
+        assert result["pdf_url"] == url
+
+
 def test_download_pdf_records_a_body_that_is_not_a_pdf(tmp_path):
     row = {"title": "登录页", "url": "https://example.org/c", "pdf_url": "https://example.org/c.pdf"}
     result = spider.download_pdf(row, tmp_path, _Session(_Response(200, b"<html>login</html>")))
@@ -419,27 +428,14 @@ def test_arxiv_date_clause_fills_an_open_end(year_from, year_to, expected):
 
 
 def test_pubmed_params_use_the_publication_date():
-    assert spider._pubmed_search_params("cancer", 5, "", "") == {
-        "db": "pubmed", "term": "cancer", "retmode": "json", "retmax": 5}
-    dated = spider._pubmed_search_params("cancer", 5, "2020", "2024")
+    assert spider._pubmed_search_params("cancer", "", "") == {
+        "db": "pubmed", "term": "cancer", "retmode": "json", "retmax": 0, "usehistory": "y"}
+    dated = spider._pubmed_search_params("cancer", "2020", "2024")
     assert dated["datetype"] == "pdat"
     assert dated["mindate"] == "2020"
     assert dated["maxdate"] == "2024"
     # A half range still sends the field, or PubMed filters on the entry date.
-    assert spider._pubmed_search_params("cancer", 5, "2020", "")["maxdate"] == "3000"
-
-
-@pytest.mark.parametrize("year_from, year_to, expected", [
-    ("2020", "2024", "2020-2024"),
-    ("2020", "", "2020-"),
-    ("", "2024", "-2024"),
-])
-def test_semantic_scholar_year_range_keeps_a_bare_open_end(year_from, year_to, expected):
-    # "--year-to 2024" has to reach the API as "-2024"; omitting the dash would
-    # send "2024" and mean that single year instead of everything up to it.
-    params = spider._semantic_scholar_params("kw", 5, year_from, year_to, "title")
-    assert params["year"] == expected
-    assert "year" not in spider._semantic_scholar_params("kw", 5, "", "", "title")
+    assert spider._pubmed_search_params("cancer", "2020", "")["maxdate"] == "3000"
 
 
 @pytest.mark.parametrize("url, site, expected", [

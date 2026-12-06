@@ -155,8 +155,8 @@ class WaitForBrowserPdfTests(unittest.TestCase):
             if tick <= 40:
                 partial = self.output / f"{TITLE}.pdf.crdownload"
                 partial.write_bytes(b"x" * (1000 * tick))
-            else:
-                # 停止增长，让它在下一秒超时——否则这个测试会一直跑下去。
+            elif tick == 41:
+                # 只落盘一次，后续轮询应观察到大小和修改时间稳定。
                 self._write(f"{TITLE}_完成.pdf")
 
         clock.on_sleep = grow
@@ -188,7 +188,7 @@ class WaitForBrowserPdfTests(unittest.TestCase):
         def start_late(tick):
             if tick == 3:
                 (self.output / f"{TITLE}.pdf.crdownload").write_bytes(b"x" * 2048)
-            elif tick >= 12:
+            elif tick == 12:
                 self._write(f"{TITLE}_完成.pdf")
 
         clock.on_sleep = start_late

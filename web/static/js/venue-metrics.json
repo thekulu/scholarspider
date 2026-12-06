@@ -1,0 +1,94 @@
+{
+  "journalImpact": {
+    "venue:nature": {
+      "value": 56.1,
+      "year": 2025,
+      "url": "https://www.nature.com/nature/journal-impact"
+    },
+    "venue:natmat": {
+      "value": 38,
+      "year": 2025,
+      "url": "https://www.nature.com/nmat/journal-impact"
+    },
+    "venue:natgen": {
+      "value": 25.5,
+      "year": 2025,
+      "url": "https://www.nature.com/ng/journal-impact"
+    },
+    "venue:natgeo": {
+      "value": 20.6,
+      "year": 2025,
+      "url": "https://www.nature.com/ngeo/journal-impact"
+    }
+  },
+  "ccf": {
+    "venue:isca": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/ARCH_DCP_SS/"
+    },
+    "venue:micro": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/ARCH_DCP_SS/"
+    },
+    "venue:hpca": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/ARCH_DCP_SS/"
+    },
+    "venue:tc": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/ARCH_DCP_SS/"
+    },
+    "venue:tocs": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/ARCH_DCP_SS/"
+    },
+    "venue:aaai": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/AI/"
+    },
+    "venue:neurips": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/AI/"
+    },
+    "venue:acl": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/AI/"
+    },
+    "venue:cvpr": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/AI/"
+    },
+    "venue:iccv": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/AI/"
+    },
+    "venue:icml": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/AI/"
+    },
+    "venue:emnlp": {
+      "rank": "B",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/AI/"
+    },
+    "venue:eccv": {
+      "rank": "B",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/AI/"
+    },
+    "venue:sigcomm": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/CN/"
+    },
+    "venue:sosp": {
+      "rank": "A",
+      "url": "https://www.ccf.org.cn/Academic_Evaluation/TCSE_SS_PDL/"
+    }
+  },
+  "names": {
+    "venue:acl": "Annual Meeting of the Association for Computational Linguistics (ACL)",
+    "venue:aaai": "AAAI Conference on Artificial Intelligence",
+    "venue:neurips": "Conference on Neural Information Processing Systems (NeurIPS)",
+    "venue:sigcomm": "ACM Conference on Applications, Technologies, Architectures, and Protocols for Computer Communication (SIGCOMM)",
+    "venue:jama": "JAMA (Journal of the American Medical Association)",
+    "venue:pmla": "Publications of the Modern Language Association of America (PMLA)"
+  }
+}

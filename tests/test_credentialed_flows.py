@@ -1,15 +1,4 @@
-"""What the crawling code does once the credentials are actually in place.
-
-The three credential-gated sites answer "0 条候选结果" on a machine without an
-entitlement, whichever side is at fault, so none of this could previously be
-exercised at all.  These tests put a local server in their place and drive the
-same functions a real run drives -- see ``tests/fake_sites.py`` for what such a
-run does and does not prove.
-
-The Semantic Scholar leg is plain HTTP and always runs.  The two session sites
-genuinely need a browser to render and read a page, so those are opt-in: set
-``SPIDER_BROWSER_TESTS=1`` (they open a headless Edge; a few seconds each).
-"""
+"""Exercise the two institutional browser fixtures with local test data."""
 from __future__ import annotations
 
 import os
@@ -21,57 +10,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from fake_sites import S2_TITLE, SCOPUS_TITLE, SESSION_COOKIE, WOS_TITLE, FakeSites
-from patch_helpers import patched
+from fake_sites import SCOPUS_TITLE, SESSION_COOKIE, WOS_TITLE, FakeSites
 
 from spider import academic_spider as spider
-
-
-class SemanticScholarLegTests(unittest.TestCase):
-    """No browser: this leg is one HTTP request."""
-
-    def test_a_configured_key_reaches_the_service_and_rows_come_back(self):
-        with FakeSites() as fake, \
-                patched("SEMANTIC_SCHOLAR_SEARCH_URL",
-                             fake.url("/s2/graph/v1/paper/search")), \
-                patch.object(spider.runtime, "SEMANTIC_SCHOLAR_API_KEY", "s2-secret"):
-            rows = spider._parse_semantic_scholar_rows("attention", 1)
-        # Assert on the header the server actually received, not on the
-        # client's own account of what it sent.
-        self.assertEqual(fake.api_key_headers(), ["s2-secret"])
-        self.assertEqual(rows[0]["title"], S2_TITLE)
-        self.assertEqual(rows[0]["authors"], "Vaswani, Ashish")
-        self.assertEqual(rows[0]["citation_count"], 100000)
-
-    def test_without_a_key_no_key_header_is_sent(self):
-        with FakeSites() as fake, \
-                patched("SEMANTIC_SCHOLAR_SEARCH_URL",
-                             fake.url("/s2/graph/v1/paper/search")), \
-                patch.object(spider.runtime, "SEMANTIC_SCHOLAR_API_KEY", ""):
-            rows = spider._parse_semantic_scholar_rows("attention", 1)
-        self.assertEqual(fake.api_key_headers(), [""])
-        self.assertEqual(rows[0]["title"], S2_TITLE)
-
-    def test_the_key_also_rides_on_the_credential_self_check(self):
-        with FakeSites() as fake, \
-                patched("SEMANTIC_SCHOLAR_SEARCH_URL",
-                             fake.url("/s2/graph/v1/paper/search")), \
-                patch.object(spider.runtime, "SEMANTIC_SCHOLAR_API_KEY", "s2-secret"):
-            ok, detail = spider._check_semantic_scholar_credentials()
-        self.assertTrue(ok, detail)
-        self.assertIn("API key", detail)
-        self.assertEqual(fake.api_key_headers(), ["s2-secret"])
-
-    def test_a_429_is_reported_rather_than_swallowed(self):
-        # The fixture never throttles, so this drives the checker against a
-        # response the service really does send to anonymous bursts.
-        with patch.object(spider.runtime, "SEMANTIC_SCHOLAR_API_KEY", ""):
-            with patch.object(spider.requests.Session, "get") as get:
-                response = get.return_value
-                response.status_code = 429
-                ok, detail = spider._check_semantic_scholar_credentials()
-        self.assertFalse(ok)
-        self.assertIn("429", detail)
 
 
 class _BrowserCase(unittest.TestCase):

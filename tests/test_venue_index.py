@@ -57,6 +57,14 @@ class ParserTests(unittest.TestCase):
         ]})
         self.assertEqual(volumes["v306"], "ICML 2026")
         self.assertNotIn("v251", volumes)
+        volumes = venue_index._pmlr_catalog_volumes("""
+          <ul class="proceedings-list">
+          <li><a href="/v306"><b>Volume 306</b></a> Proceedings of ICML 2026</li>
+          <li><a href="/v251"><b>Volume 251</b></a> Proceedings of GRaM at ICML 2024</li>
+          </ul>
+        """)
+        self.assertEqual(volumes["v306"], "ICML 2026")
+        self.assertNotIn("v251", volumes)
 
     def test_pmlr_falls_back_to_official_source_archive(self):
         data = io.BytesIO()
@@ -70,36 +78,55 @@ id: paper26
 pdf: https://example.org/paper26.pdf
 ---
 """)
-        with mock.patch.object(venue_index, "_fetch", side_effect=TimeoutError), \
-                mock.patch.object(venue_index, "_fetch_bytes", return_value=data.getvalue()):
+        with mock.patch.object(venue_index, "_fetch_bytes", return_value=data.getvalue()) as fetch:
             rows = venue_index._fetch_pmlr_volume("v306", "ICML 2026")
+        fetch.assert_called_once_with("https://api.github.com/repos/mlresearch/v306/zipball/gh-pages", 30)
         self.assertEqual(rows[0]["title"], "An Official Conference Paper")
         self.assertEqual(rows[0]["url"], "https://proceedings.mlr.press/v306/paper26.html")
         self.assertEqual(rows[0]["pdf_url"], "https://example.org/paper26.pdf")
 
 
 class SearchIndexTests(unittest.TestCase):
-    def test_refresh_keeps_old_rows_until_all_new_editions_are_ready(self):
+    def test_acl_conference_excludes_other_anthology_venues(self):
+        bib = '''@inproceedings{acl,
+ title = "Translation at ACL",
+ booktitle = "Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics",
+}
+@inproceedings{emnlp,
+ title = "Translation at EMNLP",
+ booktitle = "Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing",
+}
+@inproceedings{workshop,
+ title = "Translation at a workshop",
+ booktitle = "Proceedings of a Workshop at the Annual Meeting of the Association for Computational Linguistics",
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            bib_path = path / "anthology.bib"
+            bib_path.write_text(bib, encoding="utf-8")
+            with mock.patch.multiple(venue_index, INDEX_DIR=path, BIB_PATH=bib_path, DB_PATH=path / "acl.sqlite3"):
+                venue_index.build_acl()
+                all_rows = venue_index.search_acl("translation")
+                conference_rows = venue_index.search_acl("translation", main_conference=True)
+        self.assertEqual(len(all_rows), 3)
+        self.assertEqual([row["title"] for row in conference_rows], ["Translation at ACL"])
+
+    def test_refresh_keeps_old_rows_and_commits_successful_new_editions(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / "test.sqlite3"
-            venue_index._write_db(db, [{"title": "Existing", "venue": "CVPR 2024"}])
-            catalog = ('<a href="CVPR2024">Main Conference</a>'
-                       '<a href="CVPR2025">Main Conference</a>'
-                       '<a href="CVPR2026">Main Conference</a>')
-            paper = ('<dt class="ptitle"><br><a href="/content/new_paper.html">'
-                     'New work</a></dt><dd></dd>')
-            with mock.patch.object(venue_index, "CVF_DB", db):
-                with mock.patch.object(venue_index, "_fetch", side_effect=[catalog, paper, ""]):
-                    with self.assertRaisesRegex(RuntimeError, "CVPR 2026"):
-                        venue_index.build_cvf()
-                self.assertEqual(venue_index.search_index(db, "new", "test"), [])
-                self.assertEqual(len(venue_index.search_index(db, "existing", "test")), 1)
-                with mock.patch.object(venue_index, "_fetch", side_effect=[catalog, paper, paper]):
-                    self.assertEqual(venue_index.build_cvf(), 2)
-                with mock.patch.object(venue_index, "_fetch", return_value=catalog) as fetch:
-                    self.assertEqual(venue_index.build_cvf(), 0)
-                    fetch.assert_called_once()
-                self.assertEqual(len(venue_index.search_index(db, "new", "test")), 2)
+            venue_index._write_db(db, [{"title": "Existing", "venue": "ICML 2024"}])
+            editions = {"ICML 2024": "v235", "ICML 2025": "v267", "ICML 2026": "v306"}
+            paper_2025 = [{"title": "New work", "venue": "ICML 2025"}]
+            paper_2026 = [{"title": "New work", "venue": "ICML 2026"}]
+            fetch = mock.Mock(side_effect=[paper_2025, [], paper_2026])
+            with self.assertRaisesRegex(RuntimeError, "ICML 2026"):
+                venue_index._build_editions(db, editions, fetch)
+            self.assertEqual(len(venue_index.search_index(db, "new", "test")), 1)
+            self.assertEqual(len(venue_index.search_index(db, "existing", "test")), 1)
+            self.assertEqual(venue_index._build_editions(db, editions, fetch), 1)
+            self.assertEqual(venue_index._build_editions(db, editions, fetch), 0)
+            self.assertEqual(len(venue_index.search_index(db, "new", "test")), 2)
 
     def test_write_and_search(self):
         with tempfile.TemporaryDirectory() as directory:

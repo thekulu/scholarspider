@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { stage } from "./_stage.mjs";
 
 const mod = await stage().then((s) => s.load("api.js"));
-const { ApiError, latest } = mod;
+const { ApiError, api, latest } = mod;
 
 test("ApiError 带上 HTTP 状态，并自报是不是取消", () => {
   const error = new ApiError("有任务在跑", 409, { error: "有任务在跑" });
@@ -11,6 +11,24 @@ test("ApiError 带上 HTTP 状态，并自报是不是取消", () => {
   assert.equal(error.name, "ApiError");
   assert.equal(error.aborted, false);
   assert.ok(error instanceof Error);
+});
+
+test("读取响应正文期间超时仍会报告超时", async () => {
+  const original = globalThis.fetch;
+  const controller = new AbortController();
+  const timeout = new DOMException("Source timed out", "TimeoutError");
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => {
+      controller.abort(timeout);
+      throw new DOMException("Response closed", "AbortError");
+    },
+  });
+  try {
+    await assert.rejects(api("/api/topic", { signal: controller.signal }), error => error === timeout);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test("latest 会用新请求取消上一个", async () => {

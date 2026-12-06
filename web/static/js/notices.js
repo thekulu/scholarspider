@@ -7,11 +7,13 @@ import { t } from "./i18n.js";
  */
 
 import { $, clear, el } from "./dom.js";
-import { state } from "./store.js";
+import { logText } from "./log.js";
+import { siteLabel } from "./results.js";
+import { searchRunning, state } from "./store.js";
 import { deferResultUpdate } from "./ui.js";
 
 const INTERNATIONAL_SOURCES = new Set([
-  "arxiv", "pubmed", "europepmc", "openreview", "semantic-scholar", "hal", "zenodo",
+  "arxiv", "pubmed", "europepmc", "openreview", "hal", "zenodo",
   "nber", "inspire", "ads", "doaj", "openaire", "zbmath",
 ]);
 
@@ -24,7 +26,7 @@ export function classifyFailure(source, message) {
     return {
       level: "warn",
       reason: t("请求被限流（429）"),
-      action: t("等 15–30 秒重试，或少选几个来源；Semantic Scholar 的 key 只避开共享池，不提高上限"),
+      action: t("稍后重试，或换其他来源"),
     };
   }
   if (/401|403|unauthorized|forbidden|api.?key|invalid.?key|api.?token|access.?token|missing.*token|ads_api_token/.test(lower)) {
@@ -76,7 +78,14 @@ export function classifyFailure(source, message) {
       action: t("关闭其他浏览器窗口后重试"),
     };
   }
-  if (/timeout|timed out|connection|network|dns|ssl|eof|远程|超时|unreachable/.test(lower)) {
+  if (/timeout|timed out|超时/.test(lower)) {
+    return {
+      level: "warn",
+      reason: t("来源响应超时"),
+      action: t("稍后重试，或换其他来源"),
+    };
+  }
+  if (/connection|network|dns|ssl|eof|远程|unreachable/.test(lower)) {
     return {
       level: "err",
       reason: t("网络不可达或超时"),
@@ -112,9 +121,13 @@ export function formatFailure(source, message) {
   const raw = String(message || "")
     .replace(new RegExp(`^${source}\\s*[:：]\\s*`, "i"), "")
     .trim();
-  if (!raw) return t("{0}：未知错误", source);
+  const label = siteLabel(source);
+  if (!raw) return t("{0}：未知错误", label);
+  if (/\b429\b|too many requests|rate.?limit/i.test(raw)) {
+    return t("{0}：请求被限流（429），请稍后重试。", label);
+  }
   const { reason, action } = classifyFailure(source, raw);
-  return t("{0}：{1}（原因：{2} · 处理：{3}）", source, raw, reason, action);
+  return t("{0}：{1}（原因：{2} · 处理：{3}）", label, raw, reason, action);
 }
 
 export function clearNotices() {
@@ -136,18 +149,40 @@ export function renderNotices() {
   const host = $("notice-bar");
   if (!host) return;
   clear(host);
-  const items = state.notices || [];
+  const search = state.searchMeta;
+  const sourceIssues = (search?.sources || []).flatMap(source => {
+    const detail = search.sourceErrors[source];
+    if (!detail) return [];
+    return [{
+      text: formatFailure(source, typeof detail === "string" ? detail : logText(detail)),
+      kind: search.sourceStatus[source] === "partial" ? "warn" : "err",
+      retry: search.sourceStatus[source] === "failed" ? source : null,
+    }];
+  });
+  const items = [...sourceIssues, ...state.notices];
   host.hidden = items.length === 0;
   if (!items.length) return;
   const hasIssue = items.some((item) => item.kind !== "info");
   host.append(el("span", {
     class: "notice-label", text: hasIssue ? t("本次检索异常") : t("本次检索提示"),
   }));
+  const list = el("div", { class: "notice-items" });
+  host.append(list);
   for (const item of items) {
-    host.append(el("span", {
+    const label = el("span", {
       class: `notice ${item.kind === "err" ? "err" : item.kind === "info" ? "info" : "warn"}`,
       text: item.text,
       title: item.text,
-    }));
+    });
+    if (!item.retry) {
+      list.append(el("div", { class: "notice-with-action" }, label));
+      continue;
+    }
+    const button = el("button", {
+      class: "btn subtle notice-retry", type: "button", text: t("重试"),
+      disabled: searchRunning(), dataset: { retrySource: item.retry },
+    });
+    button.setAttribute("aria-label", t("重试来源 {0}", siteLabel(item.retry)));
+    list.append(el("div", { class: "notice-with-action" }, label, button));
   }
 }

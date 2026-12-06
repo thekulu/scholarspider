@@ -11,6 +11,6 @@ export function fmtHms(epoch) {
 }
 
 export function yearOf(value) {
-  const match = /(1[89]\d{2}|20\d{2})/.exec(String(value ?? ""));
+  const match = /(?<![0-9])(1[89][0-9]{2}|[2-9][0-9]{3})(?![0-9])/.exec(String(value ?? ""));
   return match ? match[1] : "";
 }

@@ -1,6 +1,17 @@
 """Normalize and merge paper records across public sources."""
 
 import re
+from datetime import date
+
+FIRST_SEARCH_YEAR = 1900
+STARTUP_YEAR = date.today().year
+
+
+def valid_year_range(years: tuple[str, str], *, latest: int = STARTUP_YEAR) -> bool:
+    lower, upper = years
+    return (all(not year or (re.fullmatch(r"[0-9]{4}", year)
+                            and FIRST_SEARCH_YEAR <= int(year) <= latest) for year in years)
+            and (not lower or not upper or lower <= upper))
 
 
 def title_key(title: str) -> str:
@@ -31,7 +42,7 @@ def _version_identity(row: dict) -> str:
 
 
 def _publication_year(row: dict) -> int:
-    match = re.search(r"(?:19|20)[0-9]{2}", str(row.get("date") or ""))
+    match = re.search(r"(?<![0-9])(?:19[0-9]{2}|[2-9][0-9]{3})(?![0-9])", str(row.get("date") or ""))
     return int(match[0]) if match else 0
 
 

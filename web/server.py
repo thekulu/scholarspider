@@ -42,10 +42,13 @@ from spider.search.relevance import (
     relevance_score as _relevance_score,
 )
 from spider.search.results import (
-    clean_doi as _clean_doi,
+    FIRST_SEARCH_YEAR,
+    STARTUP_YEAR,
+    merge_batches,
+    valid_year_range,
 )
 from spider.search.results import (
-    merge_batches,
+    clean_doi as _clean_doi,
 )
 from spider.search.results import (
     title_key as _topic_key,
@@ -53,7 +56,10 @@ from spider.search.results import (
 
 if __package__:
     from .collections_store import (
+        COLLECTIONS,
         DamagedCollections,
+        DeletionChanged,
+        collections_summary,
         read_collections,
         restore_collections,
         update_collections,
@@ -61,7 +67,6 @@ if __package__:
     from .localization import (
         LOG_FRAME_PREFIX,
         LocalizedFormatter,
-        Message,
         configure_console_logging,
         console_text,
         english_detail,
@@ -69,7 +74,10 @@ if __package__:
     )
 else:
     from collections_store import (
+        COLLECTIONS,
         DamagedCollections,
+        DeletionChanged,
+        collections_summary,
         read_collections,
         restore_collections,
         update_collections,
@@ -77,7 +85,6 @@ else:
     from localization import (
         LOG_FRAME_PREFIX,
         LocalizedFormatter,
-        Message,
         configure_console_logging,
         console_text,
         english_detail,
@@ -179,18 +186,10 @@ DEFAULT_RUNS_DIR = WORK_ROOT / "out" / "web-runs"
 # because the page needs to describe a site *before* choosing it -- including
 # what it is known to do -- and that is editorial, not derived.
 SITES = [
-    {"name": "cnki", "label": "知网", "region": "cn", "access": "public",
-     "note": "使用 Edge 搜索论文元数据", "tags": ["中文"]},
-    {"name": "wanfang", "label": "万方", "region": "cn", "access": "public",
-     "note": "使用 Edge 搜索论文元数据", "tags": ["中文"]},
-    {"name": "cqvip", "label": "维普", "region": "cn", "access": "public",
-     "note": "使用 Edge 搜索论文元数据", "tags": ["中文"]},
     {"name": "arxiv", "label": "arXiv", "region": "intl", "access": "open",
      "note": "接口检索，秒级返回", "tags": ["英文", "预印本"]},
     {"name": "pubmed", "label": "PubMed", "region": "intl", "access": "open",
      "note": "PMC 开放获取", "tags": ["英文", "医学"]},
-    {"name": "semantic-scholar", "label": "Semantic Scholar", "region": "intl",
-     "access": "key", "note": "匿名限流较紧，可配 key", "tags": ["英文"]},
 ]
 
 ACCESS_LABEL = {
@@ -450,8 +449,10 @@ def _safe_name(value: str) -> str:
 
 
 TOPIC_TIMEOUT = 12
+TOPIC_SOURCE_TIMEOUT = 40
+EUROPE_PMC_SOURCE_TIMEOUT = 55
 TOPIC_SOURCES = ("openalex", "crossref", "arxiv", "pubmed",
-                 "europepmc", "openreview", "semantic-scholar",
+                 "europepmc", "openreview",
                  "hal", "zenodo", "nber", "inspire", "ads", "doaj",
                  "openaire", "zbmath",
                  *VENUES,
@@ -462,7 +463,7 @@ DEFAULT_TOPIC_SOURCES = (*TOPIC_CHINESE_SOURCES, "arxiv")
 
 
 class TopicSearchError(RuntimeError):
-    """Every selected source failed; the page should say so instead of showing 0."""
+    """The requested query and sources cannot be used together."""
 
 
 class _TopicCancelled(RuntimeError):
@@ -470,6 +471,7 @@ class _TopicCancelled(RuntimeError):
 
 
 _TOPIC_CANCEL_EVENT: ContextVar[threading.Event | None] = ContextVar("topic_cancel", default=None)
+_TOPIC_DEADLINE: ContextVar[float | None] = ContextVar("topic_deadline", default=None)
 _TOPIC_PARTIAL_ERRORS: ContextVar[list[Exception] | None] = ContextVar("topic_partial_errors", default=None)
 _TOPIC_EVENTS: dict[str, tuple[float, threading.Event]] = {}
 
@@ -492,7 +494,22 @@ def _check_topic_cancelled() -> None:
         raise _TopicCancelled("检索已停止")
 
 
+def _topic_time_left() -> float:
+    deadline = _TOPIC_DEADLINE.get()
+    remaining = deadline - time.monotonic() if deadline is not None else float("inf")
+    if remaining <= 0:
+        raise TimeoutError("Source search timed out")
+    return remaining
+
+
+def _check_topic_request() -> None:
+    _check_topic_cancelled()
+    _topic_time_left()
+
+
 def _topic_pause(seconds: float) -> None:
+    if seconds >= _topic_time_left():
+        raise TimeoutError("Source search timed out")
     event = _TOPIC_CANCEL_EVENT.get()
     if event is None:
         time.sleep(seconds)
@@ -512,7 +529,7 @@ def _http_text(url: str, *, data: bytes | None = None,
     )
     if urlparse(url).netloc == "api.openalex.org" and (key := os.environ.get("OPENALEX_API_KEY", "").strip()):
         request.add_header("Authorization", f"Bearer {key}")
-    text = read_response(request, timeout, _check_topic_cancelled).decode("utf-8")
+    text = read_response(request, min(timeout, _topic_time_left()), _check_topic_request).decode("utf-8")
     _check_topic_cancelled()
     return text
 
@@ -522,10 +539,21 @@ def _http_json(url: str, timeout: int = TOPIC_TIMEOUT):
         return json.loads(_http_text(url, timeout=timeout))
     except urllib.error.HTTPError as error:
         delay = retry_after(error)
-        if error.code not in (429, 503) or delay is None or delay > timeout:
+        if error.code not in (429, 503) or delay is None or delay > timeout or delay >= _topic_time_left():
             raise
         _topic_pause(delay)
         return json.loads(_http_text(url, timeout=timeout))
+
+
+def _provider_error_messages(error: Exception) -> tuple[str, str]:
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(error, urllib.error.HTTPError) and error.code == 429:
+        detail = "来源限流（HTTP 429），请稍后再试"
+    elif isinstance(reason, TimeoutError):
+        detail = "来源响应超时，请稍后再试"
+    else:
+        return str(error), english_detail(error)
+    return detail, english_detail(detail)
 
 
 SUGGEST_SEEDS = (
@@ -722,24 +750,6 @@ def _date_filter(years: tuple[str, str], lower_field: str, upper_field: str) -> 
     ) if part)
 
 
-def browser_search_args(keywords: list[str], sites: list[str], output: Path,
-                        limit: int, years: tuple[str, str]) -> list[str]:
-    argv = [f"--keyword={keyword.strip()}" for keyword in keywords]
-    argv += ["--sites", ",".join(dict.fromkeys(sites)), "--limit", str(limit),
-             "--output", str(output), "--headed", "--workers", "1", "--no-pdf",
-             "--profile", str(WORK_ROOT / "out" / "web-browser-profile")]
-    for option, year in zip(("--year-from", "--year-to"), years, strict=True):
-        if year:
-            argv += [option, year]
-    return argv
-
-
-def _valid_years(years: tuple[str, str]) -> bool:
-    lower, upper = years
-    return (all(not year or re.fullmatch(r"(?:19|20)\d{2}", year) for year in years)
-            and (not lower or not upper or lower <= upper))
-
-
 def _crossref_rows(topic: str, years: tuple[str, str] = ("", ""), *,
                    core_lookup: bool = False, title_lookup: bool = False) -> list[dict]:
     title_query = re.match(r"^gw\s*-?\s*\d{6}[a-z]?\s*:?\s+(?:observation|detection|discovery)\s+of\b",
@@ -764,6 +774,8 @@ def _crossref_rows(topic: str, years: tuple[str, str] = ("", ""), *,
 
 
 def _crossref_search(topic: str, years: tuple[str, str] = ("", "")) -> list[dict]:
+    if re.fullmatch(r"[㐀-鿿]{6,}", topic):
+        return _crossref_chinese_rows(topic, years)
     rows = _crossref_rows(topic, years) if any(years) else _crossref_rows(topic)
     if extra := complementary_query(topic):
         for rank, row in enumerate(rows):
@@ -783,6 +795,28 @@ def _crossref_search(topic: str, years: tuple[str, str] = ("", "")) -> list[dict
             for rank, row in enumerate(candidates):
                 if matches_core_concepts(topic, {"title": row["title"], "abstract": row.get("original_title")}):
                     rows.append({**row, "source_rank": rank})
+    return rows
+
+
+def _crossref_chinese_rows(topic: str, years: tuple[str, str]) -> list[dict]:
+    rows: list[dict] = []
+    errors: list[Exception] = []
+    queries = [topic]
+    if alternate := equivalent_chinese_topic(topic):
+        queries.append(alternate)
+    for query in queries:
+        try:
+            candidates = _crossref_rows(query, years, title_lookup=True)
+        except (OSError, ValueError) as error:
+            errors.append(error)
+            continue
+        for rank, row in enumerate(candidates):
+            if matches_core_concepts(topic, {"title": row["title"], "abstract": row.get("original_title")}):
+                rows.append({**row, "source_rank": rank})
+    if not rows:
+        rows = _crossref_rows(topic, years) if any(years) else _crossref_rows(topic)
+    if errors and (partial := _TOPIC_PARTIAL_ERRORS.get()) is not None:
+        partial.extend(errors)
     return rows
 
 
@@ -852,24 +886,38 @@ def _doi_topic_rows(doi: str, source: str) -> list[dict]:
     return []
 
 
+def _europepmc_open_pdf(item: dict) -> str:
+    for link in ((item.get("fullTextUrlList") or {}).get("fullTextUrl") or []):
+        if (str(link.get("documentStyle") or "").lower() == "pdf"
+                and str(link.get("availability") or "").lower() in {"open access", "free"}
+                and (url := str(link.get("url") or ""))):
+            return url
+    pmcid = str(item.get("pmcid") or "")
+    if pmcid and item.get("isOpenAccess") == "Y" and item.get("hasPDF") == "Y":
+        return f"https://europepmc.org/articles/{pmcid}?pdf=render"
+    return ""
+
+
 def _europepmc_rows(topic: str) -> list[dict]:
-    url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" + urlencode({
-        "query": topic, "format": "json", "pageSize": 1000, "resultType": "core",
-    })
-    payload = _http_json(url)
+    endpoint = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
+    params = {
+        "query": topic, "format": "json", "pageSize": 100, "resultType": "core",
+    }
+    try:
+        # This endpoint can take over 30 seconds to start a successful response.
+        payload = _http_json(endpoint + urlencode(params), timeout=40)
+    except (TimeoutError, urllib.error.URLError) as error:
+        if not isinstance(error, TimeoutError) and not isinstance(error.reason, TimeoutError):
+            raise
+        # The lighter response still carries citations, DOIs and article links.
+        LOG.info("Europe PMC 详细书目请求超时，改查精简书目")
+        params["resultType"] = "lite"
+        payload = _http_json(endpoint + urlencode(params), timeout=10)
     rows = []
     for item in (payload.get("resultList") or {}).get("result") or []:
         title = str(item.get("title") or "").strip()
         if not title:
             continue
-        pmcid = str(item.get("pmcid") or "")
-        pdf_url = ""
-        for link in ((item.get("fullTextUrlList") or {}).get("fullTextUrl") or []):
-            if str(link.get("documentStyle") or "").lower() == "pdf":
-                pdf_url = str(link.get("url") or "")
-                break
-        if not pdf_url and pmcid:
-            pdf_url = f"https://europepmc.org/articles/{pmcid}?pdf=render"
         doi = str(item.get("doi") or "")
         rows.append({
             "title": title, "site": "europepmc",
@@ -880,7 +928,7 @@ def _europepmc_rows(topic: str) -> list[dict]:
             "doi": f"https://doi.org/{doi}" if doi else "",
             "url": (f"https://europepmc.org/article/{item.get('source') or 'MED'}/"
                     f"{item.get('id') or item.get('pmid') or ''}") if (item.get("id") or item.get("pmid")) else "",
-            "pdf_url": pdf_url, "status": "found",
+            "pdf_url": _europepmc_open_pdf(item), "status": "found",
         })
     return rows
 
@@ -894,17 +942,15 @@ def _content_value(value):
 _OPENREVIEW_LOCK = threading.Lock()
 
 
-def _openreview_rows(topic: str, venue: str = "") -> list[dict]:
+def _openreview_rows(topic: str) -> list[dict]:
     # OpenReview rate-limits concurrent callers; serialise generic + venue
     # requests instead of letting them race and turn into "source unavailable".
     with _OPENREVIEW_LOCK:
-        return _openreview_rows_unlocked(topic, venue)
+        return _openreview_rows_unlocked(topic)
 
 
-def _openreview_rows_unlocked(topic: str, venue: str = "") -> list[dict]:
+def _openreview_rows_unlocked(topic: str) -> list[dict]:
     params = {"term": topic, "limit": 100}
-    if venue:
-        params["venue"] = venue
     url = "https://api2.openreview.net/notes/search?" + urlencode(params)
     payload = None
     for attempt in range(3):
@@ -940,44 +986,6 @@ def _openreview_rows_unlocked(topic: str, venue: str = "") -> list[dict]:
             "abstract": str(_content_value(content.get("abstract")) or ""),
             "doi": "", "url": f"https://openreview.net/forum?id={note_id}" if note_id else "",
             "pdf_url": pdf_url, "status": "found",
-        })
-    return rows
-
-
-def _semantic_scholar_rows(topic: str) -> list[dict]:
-    # The /search endpoint shares a tiny anonymous pool and returns 429 often;
-    # /search/bulk is served from a separate path and is noticeably steadier.
-    url = "https://api.semanticscholar.org/graph/v1/paper/search/bulk?" + urlencode({
-        "query": topic,
-        "fields": "title,year,citationCount,externalIds,openAccessPdf,abstract,url,authors",
-    })
-    try:
-        payload = _http_json(url, timeout=20)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 429:
-            retry_after = exc.headers.get("Retry-After", "")
-            hint = f"，建议 {retry_after} 秒后再试" if retry_after else "，请稍后再试"
-            raise RuntimeError(
-                f"Semantic Scholar 请求频率超限（HTTP 429）{hint}。"
-            ) from exc
-        raise
-    rows = []
-    for item in (payload.get("data") or [])[:100]:
-        title = str(item.get("title") or "").strip()
-        if not title:
-            continue
-        doi = str((item.get("externalIds") or {}).get("DOI") or "")
-        pdf = (item.get("openAccessPdf") or {}).get("url") or ""
-        authors = ", ".join(str(author.get("name") or "")
-                            for author in item.get("authors") or [])
-        rows.append({
-            "title": title, "site": "semantic-scholar",
-            "date": str(item.get("year") or ""),
-            "citation_count": int(item.get("citationCount") or 0),
-            "authors": authors, "abstract": str(item.get("abstract") or ""),
-            "doi": f"https://doi.org/{doi}" if doi else "",
-            "url": str(item.get("url") or ""), "pdf_url": str(pdf),
-            "status": "found",
         })
     return rows
 
@@ -1064,8 +1072,7 @@ def _native_rows(source: str, query: str, years: tuple[str, str] = ("", "")) -> 
     """Use the same arXiv and PubMed adapters as the CLI."""
     from spider.academic_spider import api_search
 
-    rows = (api_search(source, query, 200, *years, quick=True) if source == "arxiv"
-            else api_search(source, query, 1000, *years))
+    rows = api_search(source, query, 200 if source == "arxiv" else 1000, *years, quick=True)
     for row in rows:
         if row.get("author_names"):
             row["authors"] = "; ".join(row["author_names"])
@@ -1073,30 +1080,14 @@ def _native_rows(source: str, query: str, years: tuple[str, str] = ("", "")) -> 
 
 
 def _nber_rows(topic: str) -> list[dict]:
-    url = "https://www.nber.org/api/v1/working_page_listing/contentType/working_paper/_/_/search?" + urlencode(
-        {"q": topic})
-    payload = _http_json(url, timeout=15)
-    rows = []
-    for item in (payload.get("results") or [])[:100]:
-        title = str(item.get("title") or "").strip()
-        if not title:
-            continue
-        authors = "; ".join(
-            re.sub(r"<[^>]+>", "", str(author)).strip()
-            for author in item.get("authors") or [] if str(author).strip())
-        date = str(item.get("displaydate") or "")
-        year = re.search(r"(19|20)\d{2}", date)
-        link = str(item.get("url") or "")
-        rows.append({
-            "title": title, "site": "nber",
-            "date": year.group(0) if year else "",
-            "citation_count": None, "authors": authors,
-            "abstract": str(item.get("abstract") or ""),
-            "doi": "", "url": f"https://www.nber.org{link}" if link.startswith("/") else link,
-            "pdf_url": "", "type": "working-paper", "venue": "NBER Working Paper",
-            "status": "found",
-        })
-    return rows
+    params = {"query.bibliographic": topic, "filter": "prefix:10.3386", "rows": 100}
+    payload = _http_json("https://api.crossref.org/works?" + urlencode(params), timeout=15)
+    return [
+        {**row, "site": "nber", "type": "working-paper", "venue": "NBER Working Paper"}
+        for item in (payload.get("message") or {}).get("items") or []
+        if str(item.get("DOI") or "").lower().startswith("10.3386/w")
+        and (row := _crossref_item_row(item))["title"]
+    ]
 
 
 def _inspire_rows(topic: str) -> list[dict]:
@@ -1225,26 +1216,21 @@ def _venue_source_rows(topic: str, key: str, years: tuple[str, str] = ("", "")) 
     cached_rows = []
     try:
         try:
-            from venue_index import ACL_DB, CVF_DB, PMLR_DB, journal_db, search_acl, search_index
+            from venue_index import ACL_DB, PMLR_DB, journal_db, search_acl, search_index
         except ImportError:
             from web.venue_index import (
                 ACL_DB,
-                CVF_DB,
                 PMLR_DB,
                 journal_db,
                 search_acl,
                 search_index,
             )
-        if key in ("cvpr", "iccv", "eccv") and CVF_DB.exists():
-            rows = search_index(CVF_DB, topic, f"venue:{key}", venue_prefix=f"{key.upper()} ")
-            if rows:
-                return rows
         if key == "icml" and PMLR_DB.exists():
             rows = search_index(PMLR_DB, topic, "venue:icml")
             if rows:
                 return rows
         if key == "acl" and ACL_DB.exists():
-            rows = search_acl(topic)
+            rows = search_acl(topic, main_conference=True)
             for row in rows:
                 row["site"] = "venue:acl"
             if rows:
@@ -1268,7 +1254,7 @@ def _venue_source_rows(topic: str, key: str, years: tuple[str, str] = ("", "")) 
         date_filter = _date_filter(years, "from-pub-date", "until-pub-date")
         params["filter"] = ",".join(filter(None, (f"issn:{issn}", date_filter)))
     else:
-        params["query.container-title"] = name
+        params["query.container-title"] = "Computer Vision ECCV" if key == "eccv" else name
         if key in {"sosp", "sigcomm", "emnlp"}:
             params["filter"] = "type:proceedings-article"
     mailto = os.environ.get("CROSSREF_MAILTO", "").strip()
@@ -1295,6 +1281,8 @@ def _venue_source_rows(topic: str, key: str, years: tuple[str, str] = ("", "")) 
             folded = re.sub(r"[^a-z0-9]+", " ", container.lower()).strip()
             if key == "sigcomm":
                 folded = folded.replace("acm conference on sigcomm", "acm sigcomm conference")
+            if key == "eccv" and re.search(r"\bcomputer vision eccv\b", folded):
+                folded = folded.replace("computer vision eccv", target)
             pos = folded.find(target)
             if pos < 0:
                 continue
@@ -1302,6 +1290,8 @@ def _venue_source_rows(topic: str, key: str, years: tuple[str, str] = ("", "")) 
             tail = folded[pos + len(target):].strip()
             if ("workshop" in folded or head.startswith("findings of ")
                     or (tail.startswith("and ") and not (key == "emnlp" and "emnlp ijcnlp" in tail))):
+                continue
+            if key == "acl" and not head.endswith("annual meeting of the"):
                 continue
             # Exclude colocated workshops and lookalike proceedings, including
             # ASP-DAC and SBAC-PAD, from the main engineering conference.
@@ -1316,15 +1306,16 @@ def _venue_source_rows(topic: str, key: str, years: tuple[str, str] = ("", "")) 
             rows.append({**row, "site": f"venue:{key}", "venue": row["venue"] or name})
     if key in OPENREVIEW_VENUE_PREFIX:
         try:
-            official = (_openreview_rows(topic, "ICLR") if key == "iclr"
-                        else _openreview_rows(topic))
+            # OpenReview matches the venue field literally, so "ICLR" misses
+            # accepted notes labeled, for example, "ICLR 2024 oral".
+            official = _openreview_rows(topic)
             seen = {row.get("doi") or str(row.get("title", "")).lower() for row in rows}
             for row in official:
                 venue_text = str(row.get("venue", "")).strip().lower()
                 if not OPENREVIEW_VENUE_PREFIX[key].match(venue_text):
                     continue
-                if any(word in venue_text for word in
-                       ("withdrawn", "submitted", "workshop", "rejected")):
+                if venue_text == key or any(word in venue_text for word in
+                                            ("withdrawn", "submitted", "workshop", "rejected")):
                     continue
                 row_key = row.get("doi") or str(row.get("title", "")).lower()
                 if row_key in seen:
@@ -1455,8 +1446,6 @@ def _source_rows(source: str, query: str) -> list[dict]:
         rows = _europepmc_rows(query)
     elif source == "openreview":
         rows = _openreview_rows(query)
-    elif source == "semantic-scholar":
-        rows = _semantic_scholar_rows(query)
     elif source == "hal":
         rows = _hal_rows(query)
     elif source == "zenodo":
@@ -1509,7 +1498,7 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
 
     English queries go to all Latin-indexed APIs; Chinese queries go to the
     two APIs that actually index Chinese records (OpenAlex/Crossref) and skip
-    arXiv/PubMed/Semantic Scholar/HAL/Zenodo instead of asking them a question
+    arXiv/PubMed/HAL/Zenodo instead of asking them a question
     they cannot answer.  Browser sites are handled by the caller in parallel.
     """
     selected = [name for name in (sources or ["openalex", "crossref"])
@@ -1543,6 +1532,8 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
 
     def run(task):
         token = _TOPIC_CANCEL_EVENT.set(cancel_event)
+        budget = EUROPE_PMC_SOURCE_TIMEOUT if task[0] == "europepmc" else TOPIC_SOURCE_TIMEOUT
+        deadline_token = _TOPIC_DEADLINE.set(time.monotonic() + budget)
         errors: list[Exception] = []
         partial_token = _TOPIC_PARTIAL_ERRORS.set(errors)
         try:
@@ -1550,13 +1541,14 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
             return source, rows, error or (errors[0] if errors else None), following_page
         finally:
             _TOPIC_PARTIAL_ERRORS.reset(partial_token)
+            _TOPIC_DEADLINE.reset(deadline_token)
             _TOPIC_CANCEL_EVENT.reset(token)
 
     def run_source(task):
         source, query = task
         for attempt in (1, 2):
-            _check_topic_cancelled()
             try:
+                _check_topic_request()
                 if doi:
                     return source, _doi_topic_rows(doi, source), None, None
                 if source == "openalex" and openalex_page is not None:
@@ -1584,10 +1576,13 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
                 limited = isinstance(exc, urllib.error.HTTPError) and (
                     exc.code == 429 or retry_after(exc) is not None
                 )
-                if (attempt == 1 and source not in ("ads", "arxiv", "pubmed")
+                if (attempt == 1 and source not in ("ads", "arxiv", "pubmed", "europepmc")
                         and not limited
                         and (openalex_page is None or doi)):
-                    _topic_pause(1.2 if source == "semantic-scholar" else 0.4)
+                    try:
+                        _topic_pause(0.4)
+                    except TimeoutError:
+                        return source, [], exc, None
                     continue
                 return source, [], exc, None
 
@@ -1605,8 +1600,7 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
             source_counts[source] = source_counts.get(source, 0) + len(batch)
             source_status[source] = ("partial" if batch else "failed") if error else "complete"
             if error:
-                source_errors[source] = str(error)
-                source_errors_en[source] = english_detail(error)
+                source_errors[source], source_errors_en[source] = _provider_error_messages(error)
                 LOG.warning("主题检索来源失败 %s: %s", source, error)
             if batch:
                 for row in batch:
@@ -1614,12 +1608,6 @@ def topic_search(topic: str, sources: list[str] | None = None, *,
                 batches.append(batch)
             if following_page is not None:
                 next_page = following_page
-
-    if source_errors and len(source_errors) == len(tasks) and not any(batches):
-        raise TopicSearchError(Message(
-            "；".join(f"{name}: {detail}" for name, detail in source_errors.items()),
-            " | ".join(f"{name}: {detail}" for name, detail in source_errors_en.items()),
-        ))
 
     result_rows = merge_batches(batches)
 
@@ -1693,12 +1681,8 @@ def _europepmc_doi_pdf(doi: str) -> str:
     })
     payload = _http_json(url, timeout=8)
     for item in (payload.get("resultList") or {}).get("result") or []:
-        for link in ((item.get("fullTextUrlList") or {}).get("fullTextUrl") or []):
-            if str(link.get("documentStyle") or "").lower() == "pdf":
-                return str(link.get("url") or "")
-        pmcid = str(item.get("pmcid") or "")
-        if pmcid:
-            return f"https://europepmc.org/articles/{pmcid}?pdf=render"
+        if str(item.get("doi") or "").lower() == doi.lower():
+            return _europepmc_open_pdf(item)
     return ""
 
 
@@ -1982,8 +1966,8 @@ def run_records(output: Path) -> dict:
 
 def _year_of(row: dict) -> str:
     """The four digits a row's date starts with, or "" when it has none."""
-    match = re.search(r"(1[89]\d{2}|20\d{2})", str(row.get("date") or ""))
-    return match.group(1) if match else ""
+    match = re.search(r"(?<![0-9])(?:1[89][0-9]{2}|[2-9][0-9]{3})(?![0-9])", str(row.get("date") or ""))
+    return match.group(0) if match else ""
 
 
 def _year_histogram(rows: list[dict]) -> dict:
@@ -2249,12 +2233,24 @@ class Handler(BaseHTTPRequestHandler):
                 return False
             if mode == "remove":
                 return True
+            if mode == "organize":
+                return (isinstance(item.get("group", ""), str)
+                        and all(isinstance(item.get(field, []), list)
+                                and all(isinstance(tag, str) for tag in item.get(field, []))
+                                for field in ("addTags", "removeTags")))
             if name == "library":
                 row = item.get("row")
                 tags = item.get("tags", [])
                 return (isinstance(row, dict) and isinstance(tags, list)
                         and all(isinstance(tag, str) for tag in tags)
-                        and isinstance(item.get("note", ""), str))
+                        and isinstance(item.get("note", ""), str)
+                        and isinstance(item.get("group", ""), str))
+            if name == "strategies":
+                label = item.get("name")
+                if (not isinstance(label, str) or not label.strip() or item["key"] != label.strip().lower()
+                        or not isinstance(item.get("query"), str) or not item["query"].strip()
+                        or not item.get("sources")):
+                    return False
             sources = item.get("sources")
             browser = item.get("browserSites", [])
             years = item.get("years", ["", ""])
@@ -2263,7 +2259,8 @@ class Handler(BaseHTTPRequestHandler):
                     and isinstance(browser, list)
                     and all(isinstance(site, str) and site in BROWSER_SEARCH_SITES for site in browser)
                     and isinstance(years, list) and len(years) == 2
-                    and all(isinstance(year, str) for year in years) and _valid_years(tuple(years)))
+                    and all(isinstance(year, str) for year in years)
+                    and valid_year_range(tuple(years), latest=9999))
 
         return isinstance(entries, list) and all(map(valid_entry, entries))
 
@@ -2271,7 +2268,7 @@ class Handler(BaseHTTPRequestHandler):
         path = DEFAULT_RUNS_DIR.parent / "collections.json"
         if body is None:
             try:
-                return self._json(read_collections(path))
+                return self._json(collections_summary(read_collections(path)))
             except DamagedCollections:
                 return self._error(409, "收藏和历史文件已损坏。请在收藏夹中恢复备份。")
             except (OSError, ValueError):
@@ -2279,25 +2276,27 @@ class Handler(BaseHTTPRequestHandler):
 
         if "backup" in body:
             backup = body["backup"]
-            if (not isinstance(backup, dict) or type(backup.get("version")) is not int
-                    or backup["version"] != 1
-                    or not all(self._valid_collection_entries(name, backup.get(name))
-                               for name in ("library", "searches"))):
+            if not valid_collections_backup(backup):
                 return self._error(400, "收藏备份格式无效")
             try:
-                return self._json(restore_collections(path, backup))
+                return self._json(collections_summary(restore_collections(path, backup)))
             except (OSError, ValueError):
                 return self._error(500, "写入本机收藏数据失败")
 
         name = body.get("collection")
         mode = body.get("mode")
-        if name not in ("library", "searches") or mode not in ("merge", "save", "remove"):
+        if (name not in COLLECTIONS or mode not in ("merge", "save", "remove", "clear", "undo", "organize")
+                or (mode == "organize" and name != "library")
+                or (name == "strategies" and mode in ("clear", "undo"))):
             return self._error(400, "收藏操作无效")
         entries = body.get("entries", [])
-        if not self._valid_collection_entries(name, entries, mode):
+        if (not self._valid_collection_entries(name, entries, "remove" if mode == "undo" else mode)
+                or (mode == "undo" and len(entries) != 1) or (mode == "clear" and entries)):
             return self._error(400, "收藏记录格式无效")
         try:
-            return self._json(update_collections(path, name, mode, entries))
+            return self._json(collections_summary(update_collections(path, name, mode, entries)))
+        except DeletionChanged:
+            return self._error(409, "最近的删除记录已变化，请刷新后重试")
         except (OSError, ValueError):
             return self._error(500, "写入本机收藏数据失败")
 
@@ -2322,6 +2321,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(404, "没有这个页面")
         kind = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         data = target.read_bytes()
+        if target == STATIC_DIR / "index.html":
+            data = data.replace(b'data-search-years=""',
+                                f'data-search-years="{FIRST_SEARCH_YEAR}:{STARTUP_YEAR}"'.encode("ascii"), 1)
         self.send_response(200)
         self.send_header("Content-Type", f"{kind}; charset=utf-8"
                          if kind.startswith("text") or kind.endswith("javascript")
@@ -2444,7 +2446,7 @@ class Handler(BaseHTTPRequestHandler):
                 or not 1 <= page <= _OPENALEX_MAX_PAGES):
             return self._error(400, "OpenAlex 页码无效")
         years = tuple(str(body.get(key) or "").strip() for key in ("year_from", "year_to"))
-        if not _valid_years(years):
+        if not valid_year_range(years):
             return self._error(400, "年份范围无效")
         status = 200
         search_id = str(body.get("search_id") or "")
@@ -2512,37 +2514,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def _start_run(self):
-        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip()
-        if content_type != "application/json":
-            self._discard_body()
-            return self._error(415, "检索任务只接受 JSON 请求")
-        body = self._body()
-        keywords = body.get("keywords")
-        sites = body.get("sites")
-        if (not isinstance(keywords, list) or not 1 <= len(keywords) <= 20
-                or not all(isinstance(item, str) and 0 < len(item.strip()) <= 200
-                           for item in keywords)):
-            return self._error(400, "请填写 1 至 20 个检索关键词")
-        if (not isinstance(sites, list) or not sites
-                or not all(isinstance(site, str) and site in BROWSER_SEARCH_SITES for site in sites)):
-            return self._error(400, "请选择有效的浏览器检索来源")
-        limit = body.get("limit", 10)
-        if type(limit) is not int or not 1 <= limit <= 100:
-            return self._error(400, "每站点条数须为 1 至 100")
-        years = tuple(str(body.get(key) or "").strip() for key in ("year_from", "year_to"))
-        if not _valid_years(years):
-            return self._error(400, "年份范围无效")
-        with _RUN_LOCK:
-            if getattr(self.server, "closing", False):
-                return self._error(503, "本地服务正在退出")
-            if _current_job() is not None:
-                return self._error(409, "浏览器检索正在运行，请等待完成")
-            output = _new_run_dir(f"{keywords[0]}-{uuid.uuid4().hex[:8]}")
-            argv = browser_search_args(keywords, sites, output, limit, years)
-            job = _launch("run", argv, output, "浏览器文献检索")
-        if job.status == "failed" and job.returncode is None:
-            return self._error(500, job.error)
-        return self._json({"job": job.public()}, 202)
+        self._discard_body()
+        return self._error(410, "知网、万方和维普已停用自动检索，请使用公开学术接口")
 
 
     def _shutdown(self):
@@ -2711,8 +2684,6 @@ def _auto_build_indexes() -> None:
                 ACL_DB,
                 JOURNAL_NAMES,
                 build_acl,
-                build_cvf,
-                build_eccv,
                 build_journals,
                 build_pmlr,
                 journal_db,
@@ -2722,8 +2693,6 @@ def _auto_build_indexes() -> None:
                 ACL_DB,
                 JOURNAL_NAMES,
                 build_acl,
-                build_cvf,
-                build_eccv,
                 build_journals,
                 build_pmlr,
                 journal_db,
@@ -2731,7 +2700,7 @@ def _auto_build_indexes() -> None:
     except Exception as exc:  # noqa: BLE001
         LOG.warning("本地索引模块不可用，跳过自动构建: %s", exc)
         return
-    jobs = [("CVF", build_cvf), ("PMLR", build_pmlr), ("ECCV", build_eccv)]
+    jobs = [("PMLR", build_pmlr)]
     if not ACL_DB.exists():
         jobs.append(("ACL", build_acl))
     if any(not journal_db(key).exists() for key in JOURNAL_NAMES):
@@ -2748,6 +2717,14 @@ def _refresh_indexes_until_stopped(stopped: threading.Event) -> None:
     while not stopped.is_set():
         _auto_build_indexes()
         stopped.wait(24 * 60 * 60)
+
+
+def valid_collections_backup(backup: object) -> bool:
+    return (isinstance(backup, dict) and type(backup.get("version")) is int
+            and backup["version"] == 1
+            and all(Handler._valid_collection_entries(name, backup.get(name))
+                    for name in ("library", "searches"))
+            and Handler._valid_collection_entries("strategies", backup.get("strategies", [])))
 
 
 def main(argv=None) -> int:

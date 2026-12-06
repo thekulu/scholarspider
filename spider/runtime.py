@@ -3,7 +3,6 @@ runtime 层。由拆包时从 academic_spider.py 切出，主程序再把名字�
 """
 from __future__ import annotations
 
-import os
 import re
 import threading
 import time
@@ -72,9 +71,6 @@ OPENALEX_SEARCH_SIZE = 5
 OPENALEX_WORK = "https://api.openalex.org/works/doi:"
 
 
-SEMANTIC_SCHOLAR_API_KEY = os.environ.get("S2_API_KEY", "").strip()
-
-
 SITES = {
     # Keep the kns8 entry path. The 302 to kns8s is what initialises the result
     # session -- it appends korder= and makes the source-category panel render.
@@ -87,7 +83,6 @@ SITES = {
     "google-scholar": "https://scholar.google.com/scholar?q={query}",
     "pubmed": "https://pubmed.ncbi.nlm.nih.gov/?term={query}",
     "arxiv": "https://arxiv.org/search/?query={query}&searchtype=all",
-    "semantic-scholar": "https://www.semanticscholar.org/search?q={query}",
     "researchgate": "https://www.researchgate.net/search/publication?q={query}",
     "web-of-science": "https://www.webofscience.com/wos/woscc/basic-search",
     "scopus": "https://www.scopus.com/results/results.uri?sort=plf-f&src=s&sot=b&sdt=b&sl={query}",
@@ -126,10 +121,6 @@ SITE_CARD_FIELD_SELECTORS = {
                 "quality_tags": [".docsum-journal-citation"]},
     "arxiv": {"authors": [".authors"], "date": [".is-size-7"],
                "abstract": [".abstract"], "quality_tags": [".primary-subject"]},
-    "semantic-scholar": {"authors": ["[data-test-id*='author']", ".authors"],
-                           "date": ["[data-test-id*='date']", ".year"],
-                           "abstract": ["[data-test-id*='abstract']", ".snippet"],
-                           "quality_tags": ["[data-test-id*='venue']", ".venue"]},
     "researchgate": {"authors": [".nova-legacy-v-person-inline-item__fullname",
                                   "[itemprop='author'] [itemprop='name']",
                                   "[class*='author']"],
@@ -224,12 +215,6 @@ SITE_PROFILES = {
         "api": "arxiv",
         "metadata": ("title", "authors", "date", "abstract", "pdf_url"),
     },
-    "semantic-scholar": {
-        "mode": "api-first",
-        "access": "public-api",
-        "api": "semantic-scholar",
-        "metadata": ("title", "authors", "date", "abstract", "citation_count", "pdf_url"),
-    },
     "researchgate": {
         "mode": "browser",
         "access": "login-or-verification",
@@ -259,7 +244,6 @@ SITE_RESULT_SELECTORS = {
     "google-scholar": ("div.gs_ri h3 a", "h3.gs_rt a"),
     "pubmed": ("article.full-docsum a.docsum-title", "a.docsum-title"),
     "arxiv": ("li.arxiv-result p.title a", "li.arxiv-result a[href*='/abs/']"),
-    "semantic-scholar": ("a[data-test-id='title-link']", "a[href*='/paper/']"),
     "researchgate": (
         # ResearchGate renders its result titles as nova-legacy anchors whose
         # href is a *relative* path with no leading slash, so the usual

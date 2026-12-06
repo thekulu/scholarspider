@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -10,10 +11,16 @@ using Microsoft.Web.WebView2.WinForms;
 
 internal sealed class ScholarSpiderWindow : Form
 {
+    private const int RestoreWindow = 9; // SW_RESTORE
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
+
     private readonly Uri endpoint;
     private readonly string windowId;
     private readonly string preference;
     private readonly WebView2 browser = new WebView2();
+    private readonly Timer closeDialogTimer = new Timer { Interval = 4000 };
     private bool startupFailed;
     private bool closeApproved;
     private bool closeRequested;
@@ -31,8 +38,18 @@ internal sealed class ScholarSpiderWindow : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1200, 800);
         MinimumSize = new Size(640, 480);
+        WindowState = FormWindowState.Maximized;
         browser.Dock = DockStyle.Fill;
         Controls.Add(browser);
+        closeDialogTimer.Tick += (sender, args) =>
+        {
+            closeDialogTimer.Stop();
+            if (!closeRequested)
+                return;
+            closeApproved = true;
+            Close();
+        };
+        FormClosed += (sender, args) => closeDialogTimer.Dispose();
         Shown += async (sender, args) =>
         {
             try
@@ -50,6 +67,8 @@ internal sealed class ScholarSpiderWindow : Form
                     if (IsAppPage(navigation.Uri))
                     {
                         closeDialogReady = false;
+                        if (closeRequested)
+                            closeDialogTimer.Start();
                         return;
                     }
                     navigation.Cancel = true;
@@ -74,13 +93,18 @@ internal sealed class ScholarSpiderWindow : Form
                             view.PostWebMessageAsString(File.Exists(preference)
                                 ? "close-reminder-skipped" : "close-reminder-enabled");
                             if (closeRequested)
-                                view.PostWebMessageAsString("show-close-dialog");
+                                ShowCloseDialog();
+                            break;
+                        case "close-dialog-shown":
+                            if (closeRequested)
+                                closeDialogTimer.Stop();
                             break;
                         case "request-close":
                             BeginInvoke(new Action(Close));
                             break;
                         case "cancel-close":
                             closeRequested = false;
+                            closeDialogTimer.Stop();
                             break;
                         case "confirm-close-and-skip":
                         case "confirm-close":
@@ -124,12 +148,22 @@ internal sealed class ScholarSpiderWindow : Form
         {
             args.Cancel = true;
             closeRequested = true;
+            closeDialogTimer.Start();
             if (closeDialogReady)
-                browser.CoreWebView2.PostWebMessageAsString("show-close-dialog");
+                ShowCloseDialog();
         }
         base.OnFormClosing(args);
         if (!args.Cancel)
             Hide();
+    }
+
+    private void ShowCloseDialog()
+    {
+        if (WindowState == FormWindowState.Minimized)
+            ShowWindow(Handle, RestoreWindow);
+        Activate();
+        try { browser.CoreWebView2.PostWebMessageAsString("show-close-dialog"); }
+        catch (InvalidOperationException) { } // The timer can close a failed WebView.
     }
 
     private bool SavePreference(bool skip)

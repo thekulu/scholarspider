@@ -50,22 +50,42 @@ def get_json(url):
         return None
 
 
-def native_close(process):
+def visible_window(process):
     user = ctypes.windll.user32
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
     user.IsWindowVisible.argtypes = (wintypes.HWND,)
-    user.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    hwnd_found = None
 
     @callback_type
     def visit(hwnd, _):
+        nonlocal hwnd_found
         pid = wintypes.DWORD()
         user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if pid.value == process.pid and user.IsWindowVisible(hwnd):
-            return not user.PostMessageW(hwnd, 0x0112, 0xF060, 0)  # WM_SYSCOMMAND / SC_CLOSE
+            hwnd_found = hwnd
+            return False
         return True
 
-    return not user.EnumWindows(visit, 0)
+    user.EnumWindows(visit, 0)
+    return hwnd_found
+
+
+def native_close(process):
+    user = ctypes.windll.user32
+    user.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    hwnd = visible_window(process)
+    return hwnd and user.PostMessageW(hwnd, 0x0112, 0xF060, 0)  # WM_SYSCOMMAND / SC_CLOSE
+
+
+def minimize(process):
+    user = ctypes.windll.user32
+    user.ShowWindowAsync.argtypes = (wintypes.HWND, ctypes.c_int)
+    user.IsIconic.argtypes = (wintypes.HWND,)
+    hwnd = wait_for(lambda: visible_window(process), "window to minimize")
+    assert user.ShowWindowAsync(hwnd, 6)  # SW_MINIMIZE
+    wait_for(lambda: user.IsIconic(hwnd), "minimized window")
+    return hwnd
 
 
 def evaluate(target, expression):
@@ -104,8 +124,11 @@ def launch(env):
     return subprocess.Popen([str(ROOT / "ScholarSpider.exe")], cwd=ROOT, env=env)
 
 
-def start_fixture(port, processes):
-    fixture = subprocess.Popen([sys.executable, "-B", str(Path(__file__)), "--fixture", str(port)],
+def start_fixture(port, processes, *, without_page_script=False):
+    args = [sys.executable, "-B", str(Path(__file__)), "--fixture", str(port)]
+    if without_page_script:
+        args.append("--without-page-script")
+    fixture = subprocess.Popen(args,
                                cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
     processes.append(fixture)
     endpoint = f"http://127.0.0.1:{port}/"
@@ -133,6 +156,10 @@ def verify():
         fixture, endpoint = start_fixture(service_port, processes)
         first = launch(env)
         processes.append(first)
+        hwnd = wait_for(lambda: visible_window(first), "first visible window")
+        ctypes.windll.user32.IsZoomed.argtypes = (wintypes.HWND,)
+        assert ctypes.windll.user32.IsZoomed(hwnd), "The launcher window must start maximized"
+        print("The native window starts maximized.", flush=True)
         wait_for(lambda: native_close(first), "native close on the first visible window")
         initial = wait_for(lambda: targets(port), "first WebView2 page")
         target = next(iter(initial.values()))
@@ -142,6 +169,8 @@ def verify():
             "document.querySelector('#close-page-dialog [value=close]')?.click(), true"
         )
         expect(target, prompt, "close dialog after immediate native close")
+        time.sleep(4.25)
+        assert evaluate(target, prompt) and first.poll() is None, "The dialog must wait for a choice"
         expect(target, """
             document.querySelector('#skip-close-reminder').checked = true;
             document.querySelector('#close-page-dialog [value=cancel]').click(); true
@@ -160,8 +189,11 @@ def verify():
         second = launch(env)
         processes.append(second)
         wait_for(lambda: len(targets(port)) == 2, "two WebView2 windows")
-        wait_for(lambda: native_close(first), "native close of first window")
-        expect(target, prompt, "reminder again after cancellation")
+        hwnd = minimize(first)
+        wait_for(lambda: native_close(first), "taskbar-style close of the minimized window")
+        expect(target, prompt, "reminder after closing the minimized window")
+        assert not ctypes.windll.user32.IsIconic(hwnd), "The reminder window must be restored"
+        print("A taskbar-style close restores the minimized window and shows its reminder.", flush=True)
         expect(target, confirm, "confirm first window close")
         assert first.wait(timeout=6) == 0
         time.sleep(4)
@@ -209,10 +241,24 @@ def verify():
         assert target["url"] == endpoint
         expect(target, "document.getElementById('restore-close-reminder')?.hidden === false",
                "saved reminder preference")
-        wait_for(lambda: native_close(fourth), "native close with the reminder disabled")
+        minimize(fourth)
+        wait_for(lambda: native_close(fourth), "taskbar-style close with the reminder disabled")
         assert fourth.wait(timeout=6) == 0
         assert fixture.wait(timeout=8) == 0
-        print("The next window closes without a reminder after the choice was confirmed.", flush=True)
+        print("With the reminder disabled, a minimized window closes directly.", flush=True)
+
+        (ROOT / "out" / "skip-close-reminder").unlink()
+        fixture, endpoint = start_fixture(service_port, processes, without_page_script=True)
+        fifth = launch(env)
+        processes.append(fifth)
+        target = next(iter(wait_for(lambda: targets(port), "WebView2 page with missing script").values()))
+        assert target["url"] == endpoint
+        expect(target, "document.readyState === 'complete' && !!document.getElementById('close-page-dialog')",
+               "window finished loading without the close dialog script")
+        wait_for(lambda: native_close(fifth), "native close without a working page")
+        assert fifth.wait(timeout=7) == 0
+        assert fixture.wait(timeout=8) == 0
+        print("A window whose page cannot show the reminder closes and releases the service.", flush=True)
     finally:
         for process in reversed(processes):
             if process.poll() is None:
@@ -220,7 +266,7 @@ def verify():
                 process.wait(timeout=6)
 
 
-def serve_fixture(port):
+def serve_fixture(port, without_page_script=False):
     sys.path.insert(0, str(ROOT))
     from web import server
 
@@ -234,10 +280,19 @@ def serve_fixture(port):
         return original(source, query)
 
     server._source_rows = source_rows
+    if without_page_script:
+        serve_static = server.Handler._static
+
+        def omit_page_script(handler, path):
+            if path == "/js/main.js":
+                return handler._error(503, "Page script unavailable")
+            return serve_static(handler, path)
+
+        server.Handler._static = omit_page_script
     return server.main(["--port", port, "--close-with-page"])
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--fixture":
-        raise SystemExit(serve_fixture(sys.argv[2]))
+        raise SystemExit(serve_fixture(sys.argv[2], "--without-page-script" in sys.argv[3:]))
     verify()

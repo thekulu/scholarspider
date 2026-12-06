@@ -19,9 +19,11 @@ from pathlib import Path
 from urllib.parse import urlencode, urljoin
 
 if __package__:
+    from .localization import Message, english_detail, message
     from .provider_limits import read_response
     from .source_catalog import VENUES
 else:
+    from localization import Message, english_detail, message
     from provider_limits import read_response
     from source_catalog import VENUES
 
@@ -168,7 +170,7 @@ def build_acl(force: bool = False) -> int:
     return len(rows)
 
 
-def search_acl(topic: str, limit: int = 50) -> list[dict]:
+def search_acl(topic: str, limit: int = 50, *, main_conference: bool = False) -> list[dict]:
     if not DB_PATH.exists():
         raise RuntimeError("ACL 本地索引正在构建，请稍后重试")
     terms = re.findall(r"[\w\u3400-\u9fff]+", topic)
@@ -180,8 +182,12 @@ def search_acl(topic: str, limit: int = 50) -> list[dict]:
         rows = db.execute("""
             SELECT p.title,p.authors,p.venue,p.year,p.url,p.doi
             FROM papers_fts f JOIN papers p ON p.id=f.rowid
-            WHERE papers_fts MATCH ? ORDER BY bm25(papers_fts) LIMIT ?
-        """, (query, limit)).fetchall()
+            WHERE papers_fts MATCH ?
+              AND (NOT ? OR (
+                  p.venue LIKE '%annual meeting of the association for computational linguistics%'
+                  AND p.venue NOT LIKE '%workshop%'))
+            ORDER BY bm25(papers_fts) LIMIT ?
+        """, (query, main_conference, limit)).fetchall()
     finally:
         db.close()
     return [{
@@ -228,10 +234,8 @@ def _write_db(db_path: Path, rows: list[dict]) -> int:
 def _fetch_bytes(url: str, timeout: int) -> bytes:
     request = urllib.request.Request(
         url, headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                          "AppleWebKit/537.36 (KHTML, like Gecko) "
-                          "Chrome/157.0.0.0 Safari/537.36",
-            "Accept": "application/json,text/html,application/xhtml+xml",
+            "User-Agent": "ScholarSpider/1.0",
+            "Accept": "application/vnd.github+json",
             "Accept-Encoding": "gzip",
         })
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -293,6 +297,15 @@ def _pmlr_volumes(payload: dict) -> dict[str, str]:
     return {**PMLR_VOLUMES, **volumes}
 
 
+def _pmlr_catalog_volumes(catalog: str) -> dict[str, str]:
+    items = re.findall(r'<li\b[^>]*>\s*<a\b[^>]*href=["\']/?(v\d+)/?["\'][^>]*>'
+                       r'.*?</a>(.*?)</li>', catalog, flags=re.I | re.S)
+    return _pmlr_volumes({"items": [
+        {"name": volume, "description": _strip_tags(description)}
+        for volume, description in items
+    ]})
+
+
 def _pmlr_source_rows(data: bytes, volume: str, venue: str) -> list[dict]:
     rows = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -304,7 +317,7 @@ def _pmlr_source_rows(data: bytes, volume: str, venue: str) -> list[dict]:
             paper_id = re.search(r"^id: ([A-Za-z0-9_-]+)$", fields, re.M)
             title = re.search(r"^title: (.+(?:\n  [^\n]+)*)", fields, re.M)
             if not paper_id or not title:
-                raise RuntimeError(f"PMLR {volume} 论文元数据缺少标题或编号：{name}")
+                raise RuntimeError(message("PMLR %s 论文元数据缺少标题或编号：%s", volume, name))
             authors = re.search(r"^bibtex_author: (.+(?:\n  [^\n]+)*)", fields, re.M)
             pdf = re.search(r"^pdf: (https://[^\s]+)", fields, re.M)
             url = f"{PMLR_ROOT}{volume}/{paper_id[1]}.html"
@@ -317,13 +330,7 @@ def _pmlr_source_rows(data: bytes, volume: str, venue: str) -> list[dict]:
 
 
 def _fetch_pmlr_volume(volume: str, venue: str) -> list[dict]:
-    try:
-        rows = parse_pmlr(_fetch(f"{PMLR_ROOT}{volume}/", timeout=8), venue)
-        if rows:
-            return rows
-    except (OSError, ValueError):
-        pass
-    source = f"https://codeload.github.com/mlresearch/{volume}/zip/refs/heads/gh-pages"
+    source = f"https://api.github.com/repos/mlresearch/{volume}/zipball/gh-pages"
     return _pmlr_source_rows(_fetch_bytes(source, 30), volume, venue)
 
 
@@ -412,31 +419,27 @@ def _append_editions(db_path: Path, batches: dict[str, list[dict]]) -> int:
 
 
 def _build_editions(db_path: Path, editions: dict[str, str], fetch) -> int:
-    batches = {}
+    count = 0
+    errors = []
     for venue, address in _missing_editions(db_path, editions).items():
-        batch = fetch(address, venue)
-        if not batch:
-            raise RuntimeError(f"{venue} 未返回可用记录")
-        batches[venue] = batch
-    return _append_editions(db_path, batches)
+        try:
+            batch = fetch(address, venue)
+        except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
+            errors.append(Message(f"{venue}: {error}", f"{venue}: {english_detail(error)}"))
+            continue
+        if batch:
+            count += _append_editions(db_path, {venue: batch})
+        else:
+            errors.append(message("%s 未返回可用记录", venue))
+    if errors:
+        raise RuntimeError(Message(" | ".join(errors), " | ".join(error.english for error in errors)))
+    return count
 
 
 def build_pmlr() -> int:
     volumes = _pmlr_volumes(json.loads(_fetch(PMLR_CATALOG, timeout=15)))
     return _build_editions(PMLR_DB, {venue: volume for volume, venue in volumes.items()},
                            _fetch_pmlr_volume)
-
-
-def build_cvf() -> int:
-    pages = _cvf_pages(_fetch(CVF_ROOT + "menu", timeout=15))
-    return _build_editions(CVF_DB, pages, lambda url, venue: parse_cvf(_fetch(url), venue))
-
-
-def build_eccv() -> int:
-    editions = _parse_eccv(_fetch(ECCV_CATALOG, timeout=60))
-    if not editions:
-        raise RuntimeError("ECVA 会议目录未返回可用记录")
-    return _append_editions(CVF_DB, _missing_editions(CVF_DB, editions))
 
 
 def search_index(db_path: Path, topic: str, site: str, limit: int = 50,
@@ -474,11 +477,8 @@ if __name__ == "__main__":
     elif len(sys.argv) > 1 and sys.argv[1] == "build-pmlr":
         count = build_pmlr()
         print(f"PMLR 索引已构建：{count} 条 -> {PMLR_DB}")
-    elif len(sys.argv) > 1 and sys.argv[1] == "build-cvf":
-        count = build_cvf()
-        print(f"CVF 索引已构建：{count} 条 -> {CVF_DB}")
     elif len(sys.argv) > 1 and sys.argv[1] == "build-journals":
         counts = build_journals()
         print("期刊索引已构建：" + ", ".join(f"{k}={v}" for k, v in counts.items()))
     else:
-        print("用法：py -3 web/venue_index.py build-acl|build-pmlr|build-cvf|build-journals")
+        raise SystemExit("Usage: python -m web.venue_index build-acl|build-pmlr|build-journals")

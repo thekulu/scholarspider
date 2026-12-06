@@ -87,8 +87,6 @@ class LiveGlobalTests(unittest.TestCase):
     门面自己那份，而 `pace` 读的还是旧值——表现是 `--min-interval` 静默失效，
     不报错、不留痕。
 
-    实测有两条这样的线：`SEMANTIC_SCHOLAR_API_KEY`（main 写、fallback 读）和
-    `SITE_MIN_INTERVAL`（main 写、runtime.pace 读）。所以它们一律走模块属性。
     """
 
     def test_reading_the_facade_reflects_writes_to_the_owning_module(self):
@@ -98,22 +96,13 @@ class LiveGlobalTests(unittest.TestCase):
             self.assertEqual(runtime.SITE_MIN_INTERVAL, 7.5)
             self.assertEqual(spider.SITE_MIN_INTERVAL, 7.5)
 
-    def test_the_api_key_is_read_through_the_module_not_a_copy(self):
-        from spider import fallback, runtime
-
-        with patched("SEMANTIC_SCHOLAR_API_KEY", "s3cret"):
-            self.assertEqual(spider.SEMANTIC_SCHOLAR_API_KEY, "s3cret")
-            self.assertEqual(runtime.SEMANTIC_SCHOLAR_API_KEY, "s3cret")
-            # fallback 那次查找也必须拿到它——它是真正读这个 key 的一方。
-            self.assertEqual(fallback.runtime.SEMANTIC_SCHOLAR_API_KEY, "s3cret")
-
     def test_the_facade_reads_it_live_instead_of_binding_a_copy(self):
         # 靠 PEP 562 的模块级 __getattr__ 提供读取，而不是 `from ... import` 一份值。
         # 一旦有人改回真正 import，副本问题就回来了，这条会失败。
         source = Path(spider.__file__).read_text(encoding="utf-8")
         self.assertIn("_LIVE_GLOBALS", source)
         self.assertIn("def __getattr__(name):", source)
-        self.assertNotIn("SEMANTIC_SCHOLAR_API_KEY,", source.split("__getattr__")[0][-800:])
+        self.assertNotIn("SITE_MIN_INTERVAL,", source.split("__getattr__")[0][-800:])
 
 
 class PatchHelperTests(unittest.TestCase):

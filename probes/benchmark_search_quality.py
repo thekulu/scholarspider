@@ -1,13 +1,15 @@
-"""Run the search-quality cases against the real ScholarSpider web page."""
+"""Compare search-quality cases through the real web and terminal interfaces."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 import time
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -56,7 +58,11 @@ def collect_page(driver, all_languages=False):
                     title: row.title, doi: row.doi, url: row.url, site: row.site, date: row.date,
                     sourceRank: row.source_rank, relevance: row.relevance, versions: row.versions
                 }));
-                complete({rows, meta: state.searchMeta, status: document.querySelector("#search-status").textContent});
+                complete({
+                    rows, meta: state.searchMeta,
+                    languageFilter: allLanguages ? "" : document.querySelector("#result-language").value,
+                    status: document.querySelector("#search-status").textContent,
+                });
             })
             .catch(error => complete({error: String(error)}));
     """, all_languages)
@@ -96,6 +102,10 @@ def measure(driver, wait, url: str, case: dict) -> dict:
 
     wait.until(finished)
     seconds = round(time.monotonic() - start, 2)
+    default_language_filter = driver.find_element(By.ID, "result-language").get_property("value")
+    expected_filter = "en" if case["language"] == "en" else ""
+    if default_language_filter != expected_filter:
+        raise RuntimeError(f"Unexpected default language filter: {default_language_filter!r}")
     # Mixed-language rank checks need all papers, even when the interface starts
     # with a language filter. The filter menu appears after the search.
     if re.search(r"[\u3400-\u9fff]", case["query"]):
@@ -129,7 +139,11 @@ def measure(driver, wait, url: str, case: dict) -> dict:
     refine_seconds = round(time.monotonic() - refine_started, 2) if filters else None
     if after.get("error"):
         raise RuntimeError(f"筛选结果读取失败 {after['error']}")
-    return report_run(case, before, after, chosen, first, seconds, refine_seconds)
+    return {
+        **report_run(case, before, after, chosen, first, seconds, refine_seconds),
+        "defaultLanguageFilter": default_language_filter,
+        "languageFilter": after["languageFilter"],
+    }
 
 
 def report_run(case, before, after, chosen, first, seconds, refine_seconds) -> dict:
@@ -154,16 +168,19 @@ def report_run(case, before, after, chosen, first, seconds, refine_seconds) -> d
         if len(matching) > 1:
             duplicates.append({"title": group["title"], "ranks": matching})
     meta = before["meta"]
-    source_errors = {**meta["sourceErrors"], **(after["meta"]["sourceErrors"] if filters else {})}
+    final_meta = after["meta"]
+    source_errors = final_meta["sourceErrors"]
     doi_ok = (len(visible_ids) == 1 and bool(targets[0]["ranks"])) if case.get("exact") else None
     empty_ok = None
     if case.get("empty"):
-        empty_ok = not visible_ids and bool(meta["sources"]) and not source_errors
+        empty_ok = not visible_ids and bool(final_meta["sources"]) and not source_errors
     return {
         "interface": case["interface"], "id": case["id"], "field": case["field"], "query": case["query"], "language": case["language"],
         "preset": case.get("preset", "default"), "filters": case.get("filters", {}),
-        "selectedSources": chosen, "sourceCounts": meta["sourceCounts"],
-        "sourceErrors": source_errors, "firstSeconds": first, "seconds": seconds,
+        "selectedSources": chosen, "sourceCounts": final_meta["sourceCounts"],
+        "sourceStatus": final_meta["sourceStatus"], "sourceErrors": source_errors,
+        **({"beforeFilterSourceErrors": meta["sourceErrors"]} if filters else {}),
+        "firstSeconds": first, "seconds": seconds,
         "timing": meta.get("timing"), "refineSeconds": refine_seconds,
         "refineTiming": after["meta"].get("timing") if filters else None,
         "beforeFilter": len(before["rows"]), "visible": len(visible_ids), "status": after["status"],
@@ -183,18 +200,21 @@ def measure_cli(case: dict, timeout: float) -> dict:
     selected = list(dict.fromkeys(selected))
     base = [sys.executable, "-m", "spider.academic_spider", "search", case["query"],
             "--sites", ",".join(selected), "--limit", "30000", "--json"]
+    env = {**os.environ, "SCHOLARSPIDER_LANG": case["language"]}
 
     def collect(extra):
         start = time.monotonic()
-        done = subprocess.run([*base, *extra], cwd=ROOT, capture_output=True, text=True,
+        done = subprocess.run([*base, *extra], cwd=ROOT, env=env, capture_output=True, text=True,
                               encoding="utf-8", timeout=timeout, check=False)
         try:
             data = json.loads(done.stdout)
         except ValueError as error:
             raise RuntimeError(done.stderr.strip() or str(error)) from error
-        source_errors = data["source_errors"] or ({"terminal": data["error"]} if data["error"] else {})
+        source_errors = (data["source_errors_en"] if case["language"] == "en" else data["source_errors"])
+        source_errors = source_errors or ({"terminal": data["error"]} if data["error"] else {})
         return {"rows": data["rows"], "status": str(done.returncode), "meta": {
-            "sources": data["sources"], "sourceCounts": data["source_counts"], "sourceErrors": source_errors,
+            "sources": data["sources"], "sourceCounts": data["source_counts"],
+            "sourceStatus": data["source_status"], "sourceErrors": source_errors,
         }}, round(time.monotonic() - start, 2)
 
     before, seconds = collect([])
@@ -221,6 +241,16 @@ def summary(runs: list[dict]) -> dict:
         "checks": {status: sum(run.get("check") == status for run in runs)
                    for status in ("passed", "failed", "inconclusive")},
     }
+
+
+def source_summary(runs: list[dict]) -> dict:
+    counts = defaultdict(Counter)
+    for run in runs:
+        for source, status in run.get("sourceStatus", {}).items():
+            if status == "complete":
+                status = "complete_with_results" if run["sourceCounts"].get(source) else "complete_zero"
+            counts[source][status] += 1
+    return {source: dict(statuses) for source, statuses in sorted(counts.items())}
 
 
 def check_case(case: dict, run: dict) -> str | None:
@@ -303,7 +333,11 @@ def main() -> int:
                     print(f"  {outcome}", flush=True)
                 runs.append(run)
                 report = {"startedAt": stamp.isoformat(), "summary": summary(runs), "interfaces": {
-                    mode: summary([run for run in runs if run["interface"] == mode]) for mode in interfaces
+                    mode: {
+                        **summary(mode_runs),
+                        "sources": source_summary(mode_runs),
+                    } for mode in interfaces
+                    if (mode_runs := [run for run in runs if run["interface"] == mode])
                 }, "runs": runs}
                 output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     finally:

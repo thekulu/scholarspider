@@ -5,6 +5,8 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "18 3 * * 2"
 
 permissions:
   contents: read
@@ -14,6 +16,7 @@ env:
 
 jobs:
   automated:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,3 +50,39 @@ jobs:
       - run: ./scripts/verify-windows-launcher.ps1
       - run: ./scripts/run-tests.ps1 -WithBrowser
       - run: python probes/probe_ui.py --fixture
+
+  search-quality:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install .
+      - name: Run serial search quality checks
+        shell: pwsh
+        run: |
+          $server = Start-Process python -ArgumentList '-m', 'web.server', '--port', '8765' -WindowStyle Hidden -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+              try { $ready = Invoke-RestMethod http://127.0.0.1:8765/api/state -TimeoutSec 2 } catch { Start-Sleep -Milliseconds 500 }
+            } until ($ready -or $server.HasExited -or (Get-Date) -ge $deadline)
+            if (-not $ready) { throw 'Search service did not start' }
+            python probes/benchmark_search_quality.py --interface both --case exact-doi --case transformer-title --case staggered-did --case chinese-segmentation --case empty --check
+            $code = $LASTEXITCODE
+            if ($code -eq 2) { Write-Output "::warning::Search quality inconclusive. See the source statuses in the report." }
+            elseif ($code) { exit $code }
+          } finally {
+            if (-not $server.HasExited) {
+              Invoke-RestMethod http://127.0.0.1:8765/api/shutdown -Method Post -ContentType application/json -Body '{}' -TimeoutSec 4 | Out-Null
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: search-quality
+          path: out/tests/search-quality/*.json
